@@ -54,7 +54,12 @@ export async function POST(req: NextRequest) {
 
   if (transactionStatus === 'Approved') {
     try {
-      // ── Новий формат: короткий ref → дані з аркуша Pending Orders ──────
+      // Дані замовлення або лежать в аркуші «Pending Orders» (короткий номер),
+      // або закодовані в самому номері — так робили до 23.11.2026, і такі
+      // замовлення ще можуть прийти з уже створених посилань на оплату.
+      let orderData = decodeOrderData(orderReference)
+
+      // ── Короткий ref → дані з аркуша Pending Orders ────────────────────
       const pend = decodePendingRef(orderReference)
       if (pend) {
         const spreadsheetId = getSpreadsheetId(pend.studio)
@@ -105,61 +110,84 @@ export async function POST(req: NextRequest) {
           return NextResponse.json(buildWebhookResponse(orderReference))
         }
 
-        const pricePerPerson = pend.studio === 'if' ? 700 : 650
-        const clientFullName = await findOrCreateClient(
-          p.name as string, p.surname as string, p.phone as string,
-          (p.instagram as string) || undefined, spreadsheetId,
-          (p.email as string) || undefined, p.newsletter === true,
-        )
+        // ── Індивідуальний МК і покупка сертифіката ─────────────────────
+        // Ці двоє зберігаються тим самим кодом, що й замовлення зі старим
+        // номером, — тож просто переводимо дані в ту саму форму й падаємо
+        // в спільний обробник нижче.
+        if (p.kind === 'individual' || p.kind === 'cert-purchase') {
+          const common = {
+            n: p.name as string,
+            s: p.surname as string,
+            p: p.phone as string,
+            i: (p.instagram as string) || '',
+            c: p.peopleCount as number,
+            d: (p.mkDatetime as string) || '',
+            studio: pend.studio,
+          }
+          orderData = p.kind === 'individual'
+            ? { ...common, st: 'booked', tp: 'individual', amt: p.totalPrice as number }
+            : {
+                ...common,
+                tp: p.isGroup ? 'cpg' : 'cp',
+                amt: p.price as number,
+                cc: p.certCode as string,
+                ct: p.certType as 'p' | 'd',
+              }
+        } else {
+          const pricePerPerson = pend.studio === 'if' ? 700 : 650
+          const clientFullName = await findOrCreateClient(
+            p.name as string, p.surname as string, p.phone as string,
+            (p.instagram as string) || undefined, spreadsheetId,
+            (p.email as string) || undefined, p.newsletter === true,
+          )
 
-        const isGroupCert = p.kind === 'group-cert'
-        const rowIndex = await appendOrder({
-          clientFullName,
-          mkDatetime: p.mkDatetime as string,
-          peopleCount: p.peopleCount as number,
-          orderReference,
-          status: isGroupCert ? 'certificate' : 'booked',
-          // Груповий МК (карткою) — Amount = фактично сплачена сума (з урахуванням промокоду).
-          // Сертифікат+доплата — повна вартість МК.
-          ...(isGroupCert ? { pricePerPerson } : { totalAmount: paidAmount }),
-          ...(p.promoCode ? { promoCode: p.promoCode as string } : {}),
-        }, spreadsheetId)
-        await updateOrderPrepayment(rowIndex, paidAmount, spreadsheetId)
-        console.log(`[webhook/wayforpay] ✅ (pending) замовлення збережено: рядок ${rowIndex}`)
-
-        if (p.kind === 'group-cert' && p.certRowIndex) {
-          await redeemCertificate(p.certRowIndex as number, spreadsheetId)
-          console.log(`[webhook/wayforpay] ✅ сертифікат погашено: ${p.certificateCode}`)
-        }
-        // Погашаємо промокод, якщо був застосований
-        if (p.promoRowIndex) {
-          await redeemPromo(p.promoRowIndex as number, spreadsheetId)
-          console.log(`[webhook/wayforpay] ✅ промокод погашено: ${p.promoCode}`)
-        }
-
-        // Лист учаснику — останнім, уже після всіх записів у таблицю
-        const when = parseMkDatetime(p.mkDatetime as string)
-        if (when && p.email) {
-          await safeSend('підтвердження запису', () => sendBookingConfirmation({
-            studioId: pend.studio,
-            to: p.email as string,
+          const isGroupCert = p.kind === 'group-cert'
+          const rowIndex = await appendOrder({
             clientFullName,
-            mkDate: when.date,
-            mkTime: when.time,
+            mkDatetime: p.mkDatetime as string,
             peopleCount: p.peopleCount as number,
-            paid: paidAmount,
-            certificateCode: p.certificateCode as string | undefined,
-            promoCode: p.promoCode as string | undefined,
-            promoPercent: p.discountPercent as number | undefined,
-          }))
+            orderReference,
+            status: isGroupCert ? 'certificate' : 'booked',
+            // Груповий МК (карткою) — Amount = фактично сплачена сума (з урахуванням промокоду).
+            // Сертифікат+доплата — повна вартість МК.
+            ...(isGroupCert ? { pricePerPerson } : { totalAmount: paidAmount }),
+            ...(p.promoCode ? { promoCode: p.promoCode as string } : {}),
+          }, spreadsheetId)
+          await updateOrderPrepayment(rowIndex, paidAmount, spreadsheetId)
+          console.log(`[webhook/wayforpay] ✅ (pending) замовлення збережено: рядок ${rowIndex}`)
+
+          if (p.kind === 'group-cert' && p.certRowIndex) {
+            await redeemCertificate(p.certRowIndex as number, spreadsheetId)
+            console.log(`[webhook/wayforpay] ✅ сертифікат погашено: ${p.certificateCode}`)
+          }
+          // Погашаємо промокод, якщо був застосований
+          if (p.promoRowIndex) {
+            await redeemPromo(p.promoRowIndex as number, spreadsheetId)
+            console.log(`[webhook/wayforpay] ✅ промокод погашено: ${p.promoCode}`)
+          }
+
+          // Лист учаснику — останнім, уже після всіх записів у таблицю
+          const when = parseMkDatetime(p.mkDatetime as string)
+          if (when && p.email) {
+            await safeSend('підтвердження запису', () => sendBookingConfirmation({
+              studioId: pend.studio,
+              to: p.email as string,
+              clientFullName,
+              mkDate: when.date,
+              mkTime: when.time,
+              peopleCount: p.peopleCount as number,
+              paid: paidAmount,
+              certificateCode: p.certificateCode as string | undefined,
+              promoCode: p.promoCode as string | undefined,
+              promoPercent: p.discountPercent as number | undefined,
+            }))
+          }
+          return NextResponse.json(buildWebhookResponse(orderReference))
         }
-        return NextResponse.json(buildWebhookResponse(orderReference))
       }
 
-      const orderData = decodeOrderData(orderReference)
-
       if (orderData) {
-        // ── Новий формат: дані закодовані в orderReference ──────────────
+        // ── Спільний обробник: бронювання МК і покупка сертифіката ──────
         const studioId      = orderData.studio ?? 'sumy'
         const spreadsheetId = getSpreadsheetId(studioId)
         const pricePerPerson = orderData.studio === 'if' ? 700 : 650

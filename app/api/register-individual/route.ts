@@ -6,9 +6,10 @@ import {
   validateCertificate,
   redeemCertificate,
   getIndividualPrices,
+  savePendingOrder,
 } from '@/lib/google-sheets'
 import { resolveIndividualPrice } from '@/lib/pricing'
-import { createInvoice, encodeOrderData } from '@/lib/wayforpay'
+import { createInvoice, encodePendingRef } from '@/lib/wayforpay'
 import { getStudio, getSpreadsheetId } from '@/lib/studios'
 import { z } from 'zod'
 import { sendBookingConfirmation, parseMkDatetime, safeSend } from '@/lib/client-mail'
@@ -147,30 +148,31 @@ export async function POST(req: NextRequest) {
   }
 
   // ─── Оплата карткою — 700 грн передоплата ─────────────────────────────────
-  // Контакт зберігаємо одразу: email не влазить у номер замовлення WayForPay
-  // (там ліміт 255 символів), а вебхук потім знайде цей самий запис за
-  // іменем, прізвищем і телефоном і не створить дубль.
+  // Контакт зберігаємо ще до оплати: пошти в «Clients» мало, і навіть
+  // незавершена спроба лишає адресу, якою потім можна написати людині.
   try {
     await findOrCreateClient(name, surname, phone, instagram, spreadsheetId, email)
   } catch (err) {
     console.warn('[register-individual] не вдалось зберегти контакт:', err)
   }
 
-  const orderReference = encodeOrderData({
-    n: name, s: surname, p: phone, i: instagram ?? '',
-    c: peopleCount,
-    d: mkDatetime,
-    st: 'booked',
-    studio: studioId,
-    tp: 'individual',
-    amt: totalPrice,
-  })
-
   try {
     const baseUrl   = process.env.NEXT_PUBLIC_BASE_URL!
     const description = `Індивідуальний МК · ${date} о ${time} · ${peopleCount} учасн.`
+
+    // Номер замовлення — короткий унікальний id, самі дані лежать у «Pending
+    // Orders». Раніше номер складався з даних клієнта, тож повторна спроба з
+    // тими самими даними давала той самий номер, а WayForPay його вже не
+    // приймає: після відмови картки людина не могла записатись узагалі.
+    const id = await savePendingOrder({
+      kind: 'individual',
+      studio: studioId,
+      name, surname, phone, instagram: instagram ?? '', email,
+      peopleCount, mkDatetime, totalPrice,
+    }, spreadsheetId)
+
     const { invoiceUrl } = await createInvoice({
-      orderReference,
+      orderReference: encodePendingRef(studioId, id),
       description,
       amount: INDIVIDUAL_PREPAYMENT,
       returnUrl: `${baseUrl}/api/payment/return?studio=${studioId}`,

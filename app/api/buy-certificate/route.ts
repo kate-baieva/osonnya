@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
-import { createInvoice, encodeOrderData } from '@/lib/wayforpay'
-import { createCertificateRecord, findOrCreateClient, getAllMkPrices, getNextCertNumber } from '@/lib/google-sheets'
+import { createInvoice, encodePendingRef } from '@/lib/wayforpay'
+import { createCertificateRecord, findOrCreateClient, getAllMkPrices, getNextCertNumber, savePendingOrder } from '@/lib/google-sheets'
 import { resolveCertificatePrice } from '@/lib/pricing'
 import { MK_TYPE_GROUP, MK_TYPE_INDIVIDUAL } from '@/lib/mk-type'
 import { sendPaperCertNotification, sendDigitalCertEmail } from '@/lib/mailer'
@@ -134,29 +134,32 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, certCode, certType, mkLabel, peopleCount })
   }
 
-  // Контакт зберігаємо до оплати — email не влазить у номер замовлення WayForPay
+  // Контакт зберігаємо до оплати — навіть незавершена спроба лишає пошту,
+  // якою потім можна написати покупцю
   try {
     await findOrCreateClient(name, surname, phone, instagram, spreadsheetId, email)
   } catch (err) {
     console.warn('[buy-certificate] не вдалось зберегти контакт:', err)
   }
 
-  const orderReference = encodeOrderData({
-    n: name, s: surname, p: phone, i: instagram,
-    c: peopleCount,
-    d: new Date().toISOString().slice(0, 10),
-    studio: studioId,
-    tp: isGroup ? 'cpg' : 'cp',
-    amt: price,
-    cc: certCode,
-    ct: certType === 'paper' ? 'p' : 'd',
-  })
-
   try {
     const returnUrl = `${baseUrl}/api/payment/return?studio=${studioId}&certCode=${encodeURIComponent(certCode)}&certType=${certType}&mk=${encodeURIComponent(mkLabel)}&count=${peopleCount}`
     const description = `Сертифікат · ${mkLabel} · ${peopleCount} учасн.`
+
+    // Номер замовлення — короткий унікальний id, дані лежать у «Pending
+    // Orders». Раніше номер складався з даних покупця й номера сертифіката,
+    // тож повторна спроба того самого дня давала той самий номер, а WayForPay
+    // його вже не приймав — після відмови картки купити було неможливо.
+    const id = await savePendingOrder({
+      kind: 'cert-purchase',
+      studio: studioId,
+      name, surname, phone, instagram, email,
+      peopleCount, mkLabel, isGroup, price, certCode,
+      certType: certType === 'paper' ? 'p' : 'd',
+    }, spreadsheetId)
+
     const { invoiceUrl } = await createInvoice({
-      orderReference,
+      orderReference: encodePendingRef(studioId, id),
       description,
       amount: price,
       returnUrl,
