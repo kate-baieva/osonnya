@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import type { Slot } from '@/types'
 import { STUDIOS, type StudioInfo } from '@/lib/studios'
+import { PAIR_AGE_FROM, PAIR_AGE_TO } from '@/lib/mk-format'
 import SlotList from '@/components/SlotList'
 import RegistrationForm from '@/components/RegistrationForm'
 import styles from '@/app/page.module.css'
@@ -72,18 +73,39 @@ export default function BookingPage({ studioId }: Props) {
                 {formatDate(visibleSlots[0].date)} о {visibleSlots[0].time}
               </p>
             )}
-            <div className={styles.includes}>
-              <p className={styles.includesIntro}>
-                Будемо раді бачити вас на майстер-класі з ліплення з глини в Осонні.
-                У вартість майстер-класу входить:
-              </p>
-              <ul className={styles.includesList}>
-                <li>2,5 години майстер-клас</li>
-                <li>створення власного виробу до 25 см, або двох виробів до 10 см</li>
-                <li>декорування виробу ангобами (фарбами)</li>
-                <li>випали виробу у пічці з глазуруванням</li>
-              </ul>
-            </div>
+            {/* За посиланням людина потрапляє одразу на цей МК і списку не
+                бачить, тож опис формату має бути тут — інакше на сторінці
+                1+1 стояв би текст про звичайний груповий МК. */}
+            {visibleSlots[0]?.format === 'pair' ? (
+              <div className={styles.includes}>
+                <p className={styles.includesIntro}>
+                  Груповий майстер-клас із ліплення з глини для дорослого разом із
+                  дитиною {PAIR_AGE_FROM}–{PAIR_AGE_TO} років. Ліпите поруч за одним
+                  столом, майстриня допомагає на кожному етапі — досвід не потрібен.
+                  Це майстер-клас, на якому можуть ліпити одночасно дорослий і дитина.
+                </p>
+                <p className={styles.includesIntro}>У вартість входить:</p>
+                <ul className={styles.includesList}>
+                  <li>2,5 години майстер-класу</li>
+                  <li>глина, інструменти й матеріали для декорування</li>
+                  <li>декорування ангобами (фарбами)</li>
+                  <li>випал у пічці з глазуруванням</li>
+                </ul>
+              </div>
+            ) : (
+              <div className={styles.includes}>
+                <p className={styles.includesIntro}>
+                  Будемо раді бачити вас на майстер-класі з ліплення з глини в Осонні.
+                  У вартість майстер-класу входить:
+                </p>
+                <ul className={styles.includesList}>
+                  <li>2,5 години майстер-клас</li>
+                  <li>створення власного виробу до 25 см, або двох виробів до 10 см</li>
+                  <li>декорування виробу ангобами (фарбами)</li>
+                  <li>випали виробу у пічці з глазуруванням</li>
+                </ul>
+              </div>
+            )}
           </>
         ) : (
           <>

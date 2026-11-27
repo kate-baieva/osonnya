@@ -6,6 +6,7 @@ import type { Order } from '@/lib/orders'
 import type { Piece } from '@/lib/piece-types'
 import type { ScheduleItem } from '@/lib/schedule'
 import { STUDIOS } from '@/lib/studios'
+import { isPairComment } from '@/lib/mk-format'
 import ui from './ui.module.css'
 import { compressImage } from '@/lib/compress-image'
 import styles from './MkScreen.module.css'
@@ -163,6 +164,12 @@ export default function MkScreen({
                     {order.certificate && <span className={styles.note}>сертифікат № {order.certificate}</span>}
                     {order.promo && <span className={styles.note}>промокод {order.promo}</span>}
                     {order.comment === 'Без запису' && <span className={styles.note}>прийшли без запису</span>}
+                    {/* Скільки виробів ліпити на 1+1 — ніде, крім «Comment», не записано */}
+                    {isPairComment(order.comment) && (
+                      <span className={styles.notePair}>
+                        1+1 · {order.comment.split(' · ')[1] ?? 'дорослий + дитина'}
+                      </span>
+                    )}
                     {cancelled && <span className={styles.note}>запис скасовано — місце вільне</span>}
                   </div>
 

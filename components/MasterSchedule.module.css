@@ -158,3 +158,6 @@
   .card { grid-template-columns: 1fr; gap: 8px; }
   .open { display: none; }
 }
+
+/* Формат 1+1 — свій колір, щоб у розкладі його не плутали з груповим */
+.tagPair { background: #fdf0db; color: #8a6514; }

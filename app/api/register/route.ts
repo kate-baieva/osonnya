@@ -13,8 +13,12 @@ import {
   createInvoice,
   encodePendingRef,
 } from '@/lib/wayforpay'
+import { resolvePairPrice } from '@/lib/google-sheets'
 import { getStudio, getSpreadsheetId } from '@/lib/studios'
 import { sendBookingConfirmation, parseMkDatetime, safeSend } from '@/lib/client-mail'
+import {
+  PAIR_AGE_FROM, PAIR_AGE_TO, PAIR_SEATS, isPairPieces, pairPiecesLabel,
+} from '@/lib/mk-format'
 
 export async function POST(req: NextRequest) {
   let body: unknown
@@ -28,6 +32,7 @@ export async function POST(req: NextRequest) {
   const slotId        = raw?.slotId as string | undefined
   const studioId      = (raw?.studio as string ?? 'sumy')
   const certificateCode = ((raw?.certificateCode as string ?? '')).trim() || undefined
+  const pairPieces    = raw?.pairPieces
   const promoCode     = ((raw?.promoCode as string ?? '')).trim() || undefined
   const email         = ((raw?.email as string ?? '')).trim()
   const newsletter    = raw?.newsletter === true
@@ -62,6 +67,79 @@ export async function POST(req: NextRequest) {
       { error: `На цей майстер-клас залишилось лише ${slot.spotsRemaining} місць` },
       { status: 409 }
     )
+  }
+
+  // ─── Формат 1+1 ───────────────────────────────────────────────────────────
+  // Слот і формат мають збігатися в обидва боки. Інакше людина, яка просто
+  // хоче на груповий МК, сіла б на дитячий — заради чого все й робилось.
+  if (slot.format === 'pair' && !isPairPieces(pairPieces)) {
+    return NextResponse.json(
+      {
+        error: `Це майстер-клас у форматі 1+1 — запис лише для дорослого з дитиною `
+             + `${PAIR_AGE_FROM}–${PAIR_AGE_TO} років. Оберіть, будь ласка, іншу дату.`,
+      },
+      { status: 400 },
+    )
+  }
+  if (slot.format !== 'pair' && pairPieces !== undefined) {
+    return NextResponse.json(
+      { error: 'Цей майстер-клас не у форматі 1+1' },
+      { status: 400 },
+    )
+  }
+
+  if (slot.format === 'pair' && isPairPieces(pairPieces)) {
+    // Місць завжди рівно два — скільки прислав браузер, не питаємо
+    if (slot.spotsRemaining < PAIR_SEATS) {
+      return NextResponse.json(
+        { error: 'На цей майстер-клас уже немає вільної пари місць' },
+        { status: 409 },
+      )
+    }
+
+    // Сума — з аркуша «Prices», ніколи з браузера. Ціна діє та, що в аркуші
+    // в мить оплати: саме так стара ціна лишається за тими, хто записався
+    // до її підняття.
+    let amount: number
+    try {
+      const resolved = await resolvePairPrice(pairPieces, slot.date, spreadsheetId)
+      if (resolved === null) {
+        console.error(`[POST /api/register] ❌ немає ціни 1+1 (${pairPieces}) у студії ${studioId}`)
+        return NextResponse.json(
+          { error: 'Вартість цього формату не налаштована. Напишіть нам, будь ласка, в дірект.' },
+          { status: 500 },
+        )
+      }
+      amount = resolved
+    } catch (err) {
+      console.error('[POST /api/register] ❌ ціна 1+1:', err)
+      return NextResponse.json({ error: 'Помилка розрахунку ціни. Спробуйте ще раз.' }, { status: 500 })
+    }
+
+    try {
+      const baseUrl = process.env.NEXT_PUBLIC_BASE_URL!
+      const id = await savePendingOrder({
+        kind: 'group-pair',
+        studio: studioId,
+        name, surname, phone, instagram: instagram ?? '', email, newsletter,
+        peopleCount: PAIR_SEATS,
+        mkDatetime: slot.datetime,
+        pairPieces,
+      }, spreadsheetId)
+      const { invoiceUrl } = await createInvoice({
+        orderReference: encodePendingRef(studioId, id),
+        description: `МК 1+1 ${slot.date} о ${slot.time} · ${pairPiecesLabel(pairPieces)}`,
+        amount,
+        returnUrl: `${baseUrl}/api/payment/return?studio=${studioId}`,
+      })
+      return NextResponse.json({ paymentUrl: invoiceUrl })
+    } catch (err) {
+      console.error('[POST /api/register] ❌ WayForPay 1+1:', err)
+      return NextResponse.json(
+        { error: 'Не вдалось створити посилання на оплату. Спробуйте ще раз.' },
+        { status: 500 },
+      )
+    }
   }
 
   // ─── Оплата з сертифікатом ────────────────────────────────────────────────

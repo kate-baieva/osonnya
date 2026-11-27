@@ -32,6 +32,7 @@ const TYPE_LABEL: Record<MkType, string> = {
   group: 'Груповий МК',
   indiv: 'Індивідуальний МК',
   kids: 'Дитячий МК',
+  pair: 'МК 1+1 (дорослий + дитина)',
 }
 
 function getCalendar() {
@@ -66,6 +67,11 @@ function summaryFor(input: CalendarEventInput): string {
   if (input.type === 'kids') return input.title?.trim() || 'Група для дітей'
   if (input.type === 'indiv') {
     return `Individual MK for ${input.capacity || input.booked} people`
+  }
+  // Форма підпису та сама, що й у групового, плюс позначка формату:
+  // майстриня має побачити з календаря, що на цьому МК будуть діти
+  if (input.type === 'pair') {
+    return `Group MK 1+1, ${input.booked}/${input.capacity} Signups`
   }
   return `Group MK, ${input.booked}/${input.capacity} Signups`
 }

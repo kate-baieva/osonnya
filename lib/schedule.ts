@@ -12,7 +12,10 @@ const GROUP_DATA_ROW = 7
 const RESERVED_SHEET = 'Резерв часу'
 const RESERVED_DATA_ROW = 2
 
-export type MkType = 'group' | 'indiv' | 'kids'
+// 'pair' — груповий МК у форматі 1+1 (дорослий + дитина). Він стоїть
+// у розкладі як звичайний груповий слот і так само тримає місця, але
+// записатись на нього можна лише парою, і ціна там фіксована.
+export type MkType = 'group' | 'indiv' | 'kids' | 'pair'
 
 // Звідки взявся рядок — і, відповідно, куди писати майстриню:
 //   group      — аркуш «Group MKs», колонка «Майстриня»
@@ -83,6 +86,9 @@ export function parseDatetime(raw: string): { date: string; time: string } | nul
 
 function typeFromText(value: string): MkType {
   const text = normalize(value)
+  // 1+1 перевіряємо першим: це груповий слот, а не парний МК у студії,
+  // і сплутати їх означало б прибрати його з публічного розкладу
+  if (text.includes('1+1')) return 'pair'
   if (text.includes('дит') || text.includes('kids')) return 'kids'
   if (text.includes('індив') || text.includes('indiv') || text.includes('парн')) return 'indiv'
   return 'group'
@@ -424,7 +430,7 @@ export function toSheetDatetime(date: string, time: string): string {
   return `${Number(m)}/${Number(d)}/${y} ${time}:00`
 }
 
-// Груповий іде в «Group MKs» (звідти його бере сайт) і в «Резерв часу».
+// Груповий і 1+1 ідуть у «Group MKs» (звідти їх бере сайт) і в «Резерв часу».
 // Дитячий та індивідуальний — тільки в «Резерв часу».
 export async function addScheduleEntry(
   studioId: string,
@@ -453,14 +459,19 @@ export async function addScheduleEntry(
     }
   }
 
-  if (entry.type === 'group') {
-    await insertRowAfterData(
-      spreadsheetId, GROUP_SHEET, GROUP_DATA_ROW, 'A',
-      [datetime, entry.capacity, '', eventId ?? '', entry.title],
-    )
+  const typeLabel = {
+    group: 'Груповий', kids: 'Дитячий', indiv: 'Індивідуальний', pair: 'Груповий 1+1',
+  }[entry.type]
+
+  if (entry.type === 'group' || entry.type === 'pair') {
+    // Колонка «Type» (F) тут не прикраса: саме за нею сторінка запису
+    // відрізняє слот 1+1 від звичайного групового. Для звичайного лишаємо
+    // її порожньою, як було, — порожнє читається як груповий.
+    const row: (string | number)[] = [datetime, entry.capacity, '', eventId ?? '', entry.title]
+    if (entry.type === 'pair') row.push(typeLabel)
+    await insertRowAfterData(spreadsheetId, GROUP_SHEET, GROUP_DATA_ROW, 'A', row)
   }
 
-  const typeLabel = { group: 'Груповий', kids: 'Дитячий', indiv: 'Індивідуальний' }[entry.type]
   await insertRowAfterData(
     spreadsheetId, RESERVED_SHEET, RESERVED_DATA_ROW, 'A',
     [datetime, typeLabel, entry.title, '', ''],

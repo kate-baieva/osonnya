@@ -7,6 +7,9 @@ export interface Slot {
   capacity: number
   registered: number
   spotsRemaining: number
+  // Формат слота з колонки «Type». На 'pair' записатись можна лише парою
+  // 1+1, на 'group' — лише звичайним записом; це перевіряє і сервер.
+  format: 'group' | 'pair'
 }
 
 export interface RegistrationPayload {

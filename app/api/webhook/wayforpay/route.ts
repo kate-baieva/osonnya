@@ -30,6 +30,7 @@ import {
 import { renderCertificateImage } from '@/lib/certificate-image'
 import { getStudio } from '@/lib/studios'
 import { getSpreadsheetId } from '@/lib/studios'
+import { isPairPieces, pairComment } from '@/lib/mk-format'
 
 export async function POST(req: NextRequest) {
   let payload: Record<string, unknown>
@@ -113,11 +114,17 @@ export async function POST(req: NextRequest) {
         )
 
         const isGroupCert = p.kind === 'group-cert'
+        // Формат 1+1: позначку про кількість виробів кладемо в «Comment»
+        // перед службовим номером замовлення — це єдине місце, з якого
+        // майстриня дізнається, один виріб ліпити чи два.
+        const pairPieces = p.kind === 'group-pair' && isPairPieces(p.pairPieces)
+          ? p.pairPieces
+          : null
         const rowIndex = await appendOrder({
           clientFullName,
           mkDatetime: p.mkDatetime as string,
           peopleCount: p.peopleCount as number,
-          orderReference,
+          orderReference: pairPieces ? pairComment(pairPieces, orderReference) : orderReference,
           status: isGroupCert ? 'certificate' : 'booked',
           // Груповий МК (карткою) — Amount = фактично сплачена сума (з урахуванням промокоду).
           // Сертифікат+доплата — повна вартість МК.
@@ -151,6 +158,7 @@ export async function POST(req: NextRequest) {
             certificateCode: p.certificateCode as string | undefined,
             promoCode: p.promoCode as string | undefined,
             promoPercent: p.discountPercent as number | undefined,
+            pairPieces: pairPieces ?? undefined,
           }))
         }
         return NextResponse.json(buildWebhookResponse(orderReference))

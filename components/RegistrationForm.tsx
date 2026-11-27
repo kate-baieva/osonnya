@@ -1,11 +1,14 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { formSchema } from '@/lib/validation'
 import type { Slot } from '@/types'
+import {
+  PAIR_AGE_FROM, PAIR_AGE_TO, PAIR_SEATS, pairPiecesLabel, type PairPieces,
+} from '@/lib/mk-format'
 import styles from './RegistrationForm.module.css'
 
 // Схема групової форми: базові поля + email та підписка на розсилку
@@ -28,11 +31,19 @@ interface CertValidation {
 
 const MK_NAME = 'Груповий майстер-клас з ліплення з глини'
 
+function isWeekendDate(dateStr: string): boolean {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const dow = new Date(y, m - 1, d).getDay()
+  return dow === 0 || dow === 6
+}
+
 function pluralUchasnyk(n: number): string {
   if (n % 10 === 1 && n % 100 !== 11) return 'учасник'
   if (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) return 'учасники'
   return 'учасників'
 }
+
+interface PairPrice { weekday: number; weekend: number | null }
 
 interface Props {
   selectedSlot: Slot | null
@@ -52,6 +63,12 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
   const [promoStatus, setPromoStatus] = useState<'idle' | 'checking' | 'valid' | 'invalid'>('idle')
   const [promoDiscount, setPromoDiscount] = useState(0)
   const [promoError, setPromoError] = useState('')
+  // Формат 1+1: що ліплять і підтвердження, що запис саме з дитиною
+  const [pieces, setPieces] = useState<PairPieces>('one')
+  const [pairConfirm, setPairConfirm] = useState(false)
+  const [pairPrices, setPairPrices] = useState<{ one: PairPrice | null; two: PairPrice | null } | null>(null)
+
+  const isPair = selectedSlot?.format === 'pair'
 
   const {
     register,
@@ -66,6 +83,23 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
 
   const peopleCount = watch('peopleCount') || 1
   const safetyRules = watch('safetyRules')
+
+  // Ціни 1+1 тягнемо лише тоді, коли обрано слот цього формату
+  useEffect(() => {
+    if (!isPair || pairPrices) return
+    fetch(`/api/pair-prices?studio=${studioId}`)
+      .then((r) => r.json())
+      .then((data) => { if (data && !data.error) setPairPrices(data) })
+      .catch(() => { /* ціну все одно рахує сервер; покажемо прочерк */ })
+  }, [isPair, pairPrices, studioId])
+
+  // Вартість 1+1 — фіксована сума за пару, а не ціна за особу × кількість.
+  // Це тільки для показу: платить людина за сумою, яку рахує маршрут запису.
+  const pairWeekend = selectedSlot ? isWeekendDate(selectedSlot.date) : false
+  const pairEntry = pairPrices ? pairPrices[pieces] : null
+  const pairPrice = pairEntry
+    ? (pairWeekend && pairEntry.weekend != null ? pairEntry.weekend : pairEntry.weekday)
+    : null
   const certCovers  = certVal.status === 'valid' ? (certVal.peopleCount ?? 0) : 0
   const extraCount  = certCovers > 0 ? Math.max(0, peopleCount - certCovers) : 0
   const isMixed     = certVal.status === 'valid' && extraCount > 0
@@ -129,6 +163,47 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
   const onSubmit = async (data: GroupFormInput) => {
     if (!selectedSlot) return
 
+    // ── Формат 1+1 ──────────────────────────────────────────────────────
+    // Своя, коротша гілка: кількість фіксована, промокод і сертифікат
+    // недоступні, оплата завжди повна й карткою.
+    if (isPair) {
+      if (!pairConfirm) {
+        setServerError(`Підтвердіть, що записуєтесь разом із дитиною ${PAIR_AGE_FROM}–${PAIR_AGE_TO} років`)
+        return
+      }
+      setServerError(null)
+      setSubmitting(true)
+      try {
+        const res = await fetch('/api/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...data,
+            peopleCount: PAIR_SEATS,
+            slotId: selectedSlot.id,
+            studio: studioId,
+            pairPieces: pieces,
+          }),
+        })
+        const json = await res.json()
+        if (!res.ok) {
+          setServerError(json.error ?? 'Сталася помилка. Спробуйте ще раз.')
+          return
+        }
+        if (json.paymentUrl) {
+          window.location.href = json.paymentUrl
+          return
+        }
+        reset()
+        onSuccess()
+      } catch {
+        setServerError('Немає з\'єднання з інтернетом. Перевірте з\'єднання і спробуйте ще раз.')
+      } finally {
+        setSubmitting(false)
+      }
+      return
+    }
+
     if (payMethod === 'certificate') {
       if (certVal.status !== 'valid') {
         setServerError('Спочатку перевірте код сертифікату')
@@ -180,6 +255,67 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
 
   return (
     <form className={styles.form} onSubmit={handleSubmit(onSubmit)} noValidate>
+      {/* Формат 1+1: умова участі, а не оформлення — тому янтарний блок
+          угорі форми, ще до полів, і ще одна галочка нижче. Людина, яка
+          прийшла за звичайним груповим МК, має розвернутись тут. */}
+      {isPair && (
+        <>
+          <div className={styles.pairNotice}>
+            <p className={styles.pairNoticeTitle}>Майстер-клас у форматі 1+1</p>
+            <p className={styles.pairNoticeText}>
+              Один запис — це <strong>запис двох учасників: дорослий і дитина{' '}
+              {PAIR_AGE_FROM}–{PAIR_AGE_TO} років</strong>.
+            </p>
+            <p className={styles.pairNoticeText}>
+              Якщо ви хочете на звичайний груповий майстер-клас для дорослих (14+) —
+              оберіть, будь ласка, іншу дату зі списку.
+            </p>
+          </div>
+
+          <div className={styles.field}>
+            <label>Що ліпите</label>
+            <div className={styles.pairOptions}>
+              {(['one', 'two'] as PairPieces[]).map((value) => {
+                const entry = pairPrices ? pairPrices[value] : null
+                const price = entry
+                  ? (pairWeekend && entry.weekend != null ? entry.weekend : entry.weekday)
+                  : null
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`${styles.pairOption} ${pieces === value ? styles.pairOptionActive : ''}`}
+                    onClick={() => setPieces(value)}
+                    aria-pressed={pieces === value}
+                  >
+                    <span className={styles.pairRadio} />
+                    <span className={styles.pairOptionBody}>
+                      <span className={styles.pairOptionHead}>
+                        <span className={styles.pairOptionName}>
+                          {value === 'one' ? 'Один виріб на двох' : 'Два окремі вироби'}
+                        </span>
+                        <span className={styles.pairOptionPrice}>
+                          {price !== null ? `${price.toLocaleString('uk-UA')} грн` : '—'}
+                        </span>
+                      </span>
+                      <span className={styles.pairOptionDesc}>
+                        {value === 'one'
+                          ? 'Ліпите разом один виріб простої форми — тарілку, чашку тощо. Можна ліпити й окремі вироби, але в піч на випал піде тільки один.'
+                          : 'Створення та випали з глазуруванням двох окремих повноцінних виробів.'}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+            <span className={styles.hint}>
+              Розміри виробів такі самі, як на звичайному груповому МК:
+              виріб до 25 см або два вироби до 10 см.
+            </span>
+          </div>
+        </>
+      )}
+
       <div className={styles.row}>
         <div className={styles.field}>
           <label htmlFor="name">Ім'я</label>
@@ -249,6 +385,26 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
       </label>
       {errors.safetyRules && <span className={styles.error}>{errors.safetyRules.message}</span>}
 
+      {isPair && (
+        <label className={styles.checkboxRow}>
+          <input
+            type="checkbox"
+            checked={pairConfirm}
+            onChange={(e) => { setPairConfirm(e.target.checked); setServerError(null) }}
+          />
+          <span>
+            Підтверджую, що записуюсь разом із дитиною {PAIR_AGE_FROM}–{PAIR_AGE_TO} років
+          </span>
+        </label>
+      )}
+
+      {/* На 1+1 кількість не вибирають: запис завжди на двох */}
+      {isPair ? (
+        <div className={styles.pairSeats}>
+          <span className={styles.pairSeatsLabel}>Кількість місць</span>
+          <span className={styles.pairSeatsValue}>2 — дорослий і дитина</span>
+        </div>
+      ) : (
       <div className={styles.field}>
         <label htmlFor="peopleCount">Кількість людей</label>
         <input
@@ -259,10 +415,17 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
           onChange={() => { if (certVal.status === 'valid') setCertVal({ status: 'idle' }) }}
         />
         {errors.peopleCount && <span className={styles.error}>{errors.peopleCount.message}</span>}
-        {selectedSlot && <span className={styles.hint}>Вільних місць: {selectedSlot.spotsRemaining}</span>}
+        {selectedSlot && (
+          <span className={styles.hint}>
+            Вільних місць: {selectedSlot.spotsRemaining} · майстер-клас для учасників від 14 років
+          </span>
+        )}
       </div>
+      )}
 
-      {/* Вибір способу оплати */}
+      {/* Вибір способу оплати. На 1+1 його немає: сертифікат на цей формат
+          поки не продається, а знижка від фіксованої суми дає сюрпризи. */}
+      {!isPair && (
       <div className={styles.field}>
         <label>Спосіб оплати</label>
         <div className={styles.payToggle}>
@@ -282,9 +445,10 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
           </button>
         </div>
       </div>
+      )}
 
       {/* Промокод (лише для оплати карткою) */}
-      {payMethod === 'card' && (
+      {!isPair && payMethod === 'card' && (
         <div className={styles.certBlock}>
           <label htmlFor="promoCode" className={styles.certLabel}>Промокод (за наявності)</label>
           <div className={styles.certRow}>
@@ -315,7 +479,7 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
       )}
 
       {/* Блок сертифікату */}
-      {payMethod === 'certificate' && (
+      {!isPair && payMethod === 'certificate' && (
         <div className={styles.certBlock}>
           <label htmlFor="certCode" className={styles.certLabel}>Код сертифікату</label>
           <div className={styles.certRow}>
@@ -362,8 +526,26 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
         </div>
       )}
 
+      {/* Підсумок «До сплати» — формат 1+1: фіксована сума за пару */}
+      {selectedSlot && isPair && (
+        <div className={styles.paySummary}>
+          <span className={styles.paySummaryTitle}>До сплати</span>
+          <div className={styles.payLine}>
+            <span className={styles.payLineText}>
+              Майстер-клас 1+1, {pairPiecesLabel(pieces)}
+            </span>
+            <span className={styles.payLineSum}>
+              {pairPrice !== null ? `${pairPrice.toLocaleString('uk-UA')} грн` : '—'}
+            </span>
+          </div>
+          <p className={styles.pairPayNote}>
+            <strong>Повна оплата під час запису.</strong> Доплачувати в студії не потрібно.
+          </p>
+        </div>
+      )}
+
       {/* Підсумок «До сплати» */}
-      {selectedSlot && (payMethod === 'card' || certVal.status === 'valid') && (
+      {selectedSlot && !isPair && (payMethod === 'card' || certVal.status === 'valid') && (
         <div className={styles.paySummary}>
           <span className={styles.paySummaryTitle}>До сплати</span>
 
@@ -438,17 +620,21 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
           !selectedSlot ||
           submitting ||
           !safetyRules ||
-          (payMethod === 'certificate' && certVal.status !== 'valid')
+          (isPair && !pairConfirm) ||
+          (!isPair && payMethod === 'certificate' && certVal.status !== 'valid')
         }
       >
         {submitting
           ? 'Надсилаємо…'
-          : payMethod === 'certificate' && !isMixed
+          : !isPair && payMethod === 'certificate' && !isMixed
             ? 'Записатись'
             : 'Записатись та оплатити'}
       </button>
 
       {!selectedSlot && <p className={styles.hint}>Спочатку оберіть слот вище</p>}
+      {selectedSlot && isPair && !(safetyRules && pairConfirm) && (
+        <p className={styles.hint}>Щоб продовжити, підтвердьте обидві галочки вище</p>
+      )}
     </form>
   )
 }

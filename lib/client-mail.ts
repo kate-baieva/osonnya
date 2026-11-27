@@ -1,6 +1,7 @@
 import { getTransport } from './mailer'
 import { getStudio, type StudioInfo } from './studios'
 import { parseDatetime } from './schedule'
+import { pairPiecesLabel, type PairPieces } from './mk-format'
 
 // Листи учасникам. Окремо від `mailer.ts`: там службові сповіщення студії,
 // тут те, що бачить клієнт, — і правила в них різні. Службовий лист може
@@ -215,6 +216,12 @@ export interface BookingConfirmation {
    * «Лишається доплатити» читається як недоплата.
    */
   cash?: boolean
+  /**
+   * Формат 1+1: що саме ліплять — один виріб на двох чи два окремі.
+   * У листі це рядок «Формат», бо саме від нього залежала сума, і людина
+   * має побачити, за що заплатила.
+   */
+  pairPieces?: PairPieces
 }
 
 export async function sendBookingConfirmation(data: BookingConfirmation): Promise<void> {
@@ -227,6 +234,14 @@ export async function sendBookingConfirmation(data: BookingConfirmation): Promis
     { label: 'Де', value: `${studio.name},<br>${studio.address}` },
     { label: 'Учасників', value: String(data.peopleCount) },
   ]
+
+  if (data.pairPieces) {
+    facts.push({
+      label: 'Формат',
+      value: 'Майстер-клас 1+1 — дорослий + дитина',
+      note: pairPiecesLabel(data.pairPieces),
+    })
+  }
 
   // Гроші йдуть окремим блоком: рядки залежать від того, як платили
   const payment: Fact[] = []

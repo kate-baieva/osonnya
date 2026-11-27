@@ -2,6 +2,7 @@ import { google } from 'googleapis'
 import crypto from 'crypto'
 import { config } from './config'
 import { sheetMkType } from './mk-type'
+import { isPairType, pairPriceLabel } from './mk-format'
 import type { Slot } from '@/types'
 
 function getAuth() {
@@ -150,12 +151,13 @@ function parseDatetime(raw: string): { date: string; time: string } | null {
   return { date: normalized.slice(0, 10), time: normalized.slice(11, 16) }
 }
 
-function rowToSlot(row: string[], rowIndex: number): Slot | null {
+function rowToSlot(row: string[], rowIndex: number, typeIndex: number): Slot | null {
   const datetimeRaw   = (row[0] ?? '').trim()   // A: Date (datetime)
   const capacity      = Number(row[1] ?? 0)      // B: Capacity
   const registeredRaw = (row[2] ?? '').trim()    // C: # of sign ups [auto]
   const eventId       = (row[3] ?? '').trim()    // D: EventId
   const title         = (row[4] ?? '').trim()    // E: Name
+  const typeRaw       = typeIndex >= 0 ? (row[typeIndex] ?? '').trim() : ''
 
   const parsed = parseDatetime(datetimeRaw)
   if (!parsed) return null
@@ -177,6 +179,7 @@ function rowToSlot(row: string[], rowIndex: number): Slot | null {
     capacity,
     registered,
     spotsRemaining,
+    format: isPairType(typeRaw) ? 'pair' : 'group',
   }
 }
 
@@ -186,12 +189,24 @@ export async function getSlots(spreadsheetId?: string): Promise<Slot[]> {
   const sid = spreadsheetId ?? config.spreadsheetId
   const sheets = getSheets()
   const startRow = config.dataRows.slots
-  const range = `${config.sheets.slots}!A${startRow}:E`
 
-  const res = await sheets.spreadsheets.values.get({ spreadsheetId: sid, range })
+  // Колонку «Type» шукаємо за назвою заголовка, а не за буквою: у неї
+  // вже зазирає `lib/schedule.ts`, і класти сюди другу здогадку про місце
+  // колонки означає зламатись тоді, коли в аркуш допишуть ще одну.
+  const header = await sheets.spreadsheets.values.get({
+    spreadsheetId: sid,
+    range: `${config.sheets.slots}!A${startRow - 1}:Z${startRow - 1}`,
+  })
+  const typeIndex = ((header.data.values?.[0] ?? []) as string[])
+    .findIndex((name) => String(name ?? '').trim().toLowerCase() === 'type')
+
+  const res = await sheets.spreadsheets.values.get({
+    spreadsheetId: sid,
+    range: `${config.sheets.slots}!A${startRow}:Z`,
+  })
   const rows = (res.data.values ?? []) as string[][]
   return rows
-    .map((row, i) => rowToSlot(row, startRow + i))
+    .map((row, i) => rowToSlot(row, startRow + i, typeIndex))
     .filter((s): s is Slot => s !== null)
 }
 
@@ -608,6 +623,7 @@ export interface IndividualPrice {
 async function parsePricesSheet(
   spreadsheetId: string,
   includeGroup: boolean,   // чи включати Груповий МК
+  onlyPair = false,        // лише рядки формату 1+1
 ): Promise<IndividualPrice[]> {
   const sheets = getSheets()
   const res = await sheets.spreadsheets.values.get({
@@ -628,6 +644,13 @@ async function parsePricesSheet(
 
     // Завжди пропускаємо: заголовки та Оренда
     if (low.includes('service') || low.includes('оренд')) continue
+
+    // Формат 1+1 — окремий список. Він не індивідуальний (інакше зіткнувся б
+    // із Парним МК, де теж дві особи) і поки не продається сертифікатом,
+    // тож із решти вибірок його прибираємо, а в свою беремо тільки його.
+    const isPair = isPairType(service)
+    if (isPair !== onlyPair) continue
+
     // Груповий МК — включаємо лише якщо потрібно
     if (!includeGroup && low.includes('груповий')) continue
 
@@ -635,6 +658,7 @@ async function parsePricesSheet(
     const nameMatch = service.match(/(\d+)\s*люд/)
     let peopleCount: number | null = nameMatch ? parseInt(nameMatch[1]) : null
     if (!peopleCount) {
+      if (isPair)                   peopleCount = 2
       if (low.includes('парний'))   peopleCount = 2
       if (low.includes('груповий')) peopleCount = 1
     }
@@ -658,6 +682,33 @@ export async function getIndividualPrices(spreadsheetId?: string): Promise<Indiv
 // Всі типи МК — для сертифікатів
 export async function getAllMkPrices(spreadsheetId?: string): Promise<IndividualPrice[]> {
   return parsePricesSheet(spreadsheetId ?? config.spreadsheetId, true)
+}
+
+// Ціни формату 1+1: один виріб на двох і два окремі вироби
+export async function getPairPrices(spreadsheetId?: string): Promise<IndividualPrice[]> {
+  return parsePricesSheet(spreadsheetId ?? config.spreadsheetId, true, true)
+}
+
+/**
+ * Ціна формату 1+1 — завжди з аркуша, ніколи з браузера.
+ * Шукає рядок за точною назвою («МК 1+1 один виріб» / «МК 1+1 два вироби»),
+ * а не за кількістю людей: двійка там збігається з Парним МК.
+ * Вихідного дня бере ціну вихідного, якщо вона заповнена.
+ */
+export async function resolvePairPrice(
+  pieces: 'one' | 'two',
+  dateStr: string,
+  spreadsheetId?: string,
+): Promise<number | null> {
+  const prices = await getPairPrices(spreadsheetId)
+  const label = pairPriceLabel(pieces).toLowerCase()
+  const entry = prices.find((p) => p.label.trim().toLowerCase() === label)
+  if (!entry) return null
+
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const dow = new Date(y, m - 1, d).getDay()
+  const weekend = dow === 0 || dow === 6
+  return weekend && entry.priceWeekend != null ? entry.priceWeekend : entry.priceWeekday
 }
 
 // Повертає наступний числовий номер сертифіката (продовжує наявну нумерацію).

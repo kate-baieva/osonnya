@@ -88,3 +88,6 @@
   .side { align-items: stretch; flex-direction: row; }
   .side > * { flex: 1; text-align: center; }
 }
+
+/* Формат 1+1 — свій колір, щоб у розкладі його не плутали з груповим */
+.tagPair { background: #fdf0db; color: #8a6514; }

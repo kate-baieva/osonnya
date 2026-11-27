@@ -61,3 +61,52 @@
   color: #2d1f0f;
   margin-top: 0.25rem;
 }
+
+/* ─── Формат 1+1 ─────────────────────────────────────────────────────────
+   Інший фон і рамка, щоб слот 1+1 не прочитали як звичайний груповий навіть
+   краєм ока: записатись на нього можна тільки парою, і це має бути видно
+   ще до того, як людина відкриє форму. */
+
+.pairCard {
+  background: #fdf6ee;
+  border-color: #c8a882;
+}
+
+.pairCard.selected {
+  border-color: #9b6b3a;
+  background: #f9ecda;
+}
+
+.pairBadge {
+  display: inline-block;
+  background: #9b6b3a;
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-radius: 6px;
+  padding: 0.28rem 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.pairAge {
+  display: block;
+  font-size: 0.82rem;
+  color: #8a6514;
+  font-weight: 600;
+  margin-top: 0.4rem;
+}
+
+/* Тихий маркер віку на звичайних картках — щоб різниця читалась одразу */
+.ageChip {
+  display: inline-block;
+  background: #f1ece6;
+  color: #8d7c6c;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  border-radius: 6px;
+  padding: 0.22rem 0.45rem;
+  margin-bottom: 0.6rem;
+}

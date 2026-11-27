@@ -19,6 +19,7 @@ const TAG = {
   group: { label: 'груповий', className: styles.tagGroup },
   indiv: { label: 'індивідуальний', className: styles.tagIndiv },
   kids: { label: 'дитячий', className: styles.tagKids },
+  pair: { label: '1+1', className: styles.tagPair },
 }
 
 // В архіві сотні майстер-класів — малювати всі важко, решту знаходять пошуком
@@ -28,6 +29,7 @@ const FALLBACK_TITLE = {
   group: 'Груповий майстер-клас',
   indiv: 'Індивідуальний майстер-клас',
   kids: 'Дитяча група',
+  pair: 'Майстер-клас 1+1',
 }
 
 function formatDay(date: string): string {
@@ -272,6 +274,12 @@ const TYPE_TEXT: Record<MkType, { label: string; note: string; placeholder: stri
     placeholder: 'Індивідуальний МК',
     where: 'Тільки в «Резерв часу». Щоб клієнт міг записатись, зробіть посилання в розділі «Індивідуальний МК».',
   },
+  pair: {
+    label: 'Назва майстер-класу',
+    note: 'Саме цю назву побачить клієнт у формі запису',
+    placeholder: 'Майстер-клас 1+1 · дорослий + дитина',
+    where: 'Як і груповий, іде в «Group MKs» і зʼявляється на сайті — але з позначкою 1+1: записатись на нього можна лише парою «дорослий + дитина», один запис займає 2 місця, і сума фіксована.',
+  },
 }
 
 function AddMkDialog({
@@ -323,13 +331,13 @@ function AddMkDialog({
         </div>
 
         <div className={ui.segmented} style={{ marginTop: 12 }}>
-          {(['group', 'kids', 'indiv'] as MkType[]).map((id) => (
+          {(['group', 'pair', 'kids', 'indiv'] as MkType[]).map((id) => (
             <button
               key={id}
               className={`${ui.segment} ${type === id ? ui.segmentActive : ''}`}
               onClick={() => setType(id)}
             >
-              {{ group: 'Груповий', kids: 'Дитячий', indiv: 'Індивідуальний' }[id]}
+              {{ group: 'Груповий', pair: '1+1', kids: 'Дитячий', indiv: 'Індивідуальний' }[id]}
             </button>
           ))}
         </div>

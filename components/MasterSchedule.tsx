@@ -9,12 +9,14 @@ const TAG: Record<MkType, { label: string; className: string }> = {
   group: { label: 'груповий', className: styles.tagGroup },
   indiv: { label: 'індивідуальний', className: styles.tagIndiv },
   kids: { label: 'дитячий', className: styles.tagKids },
+  pair: { label: '1+1', className: styles.tagPair },
 }
 
 const FALLBACK: Record<MkType, string> = {
   group: 'Груповий майстер-клас',
   indiv: 'Індивідуальний майстер-клас',
   kids: 'Дитяча група',
+  pair: 'Майстер-клас 1+1',
 }
 
 const DAY_NAMES = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'нд']
