@@ -6,7 +6,7 @@ import {
 } from '@/lib/schedule'
 import { STUDIOS } from '@/lib/studios'
 
-const TYPES: MkType[] = ['group', 'indiv', 'kids']
+const TYPES: MkType[] = ['group', 'pair', 'indiv', 'kids']
 const SOURCES: ScheduleSource[] = ['group', 'reserved', 'individual']
 
 async function resolveStudio(request: Request, bodyStudio?: string) {
@@ -70,6 +70,14 @@ export async function POST(request: Request) {
   const capacity = type === 'kids' ? 0 : Math.max(0, Number(body.capacity) || 0)
   if (type === 'group' && capacity < 1) {
     return NextResponse.json({ error: 'Вкажіть кількість місць' }, { status: 400 })
+  }
+  // На 1+1 один запис займає два місця, тож слот на одне місце нікому
+  // не дасть записатись — ловимо це тут, а не після збереження
+  if (type === 'pair' && capacity < 2) {
+    return NextResponse.json(
+      { error: 'На МК 1+1 потрібно щонайменше 2 місця — один запис займає два' },
+      { status: 400 },
+    )
   }
 
   try {

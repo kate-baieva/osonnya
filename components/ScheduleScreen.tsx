@@ -173,7 +173,10 @@ export default function ScheduleScreen({ past = false }: { past?: boolean }) {
 
       <div className={styles.list}>
         {visible.map((item) => {
-          const full = item.capacity > 0 && item.booked >= item.capacity
+          // На 1+1 потрібні два вільні місця поспіль: запис завжди на двох,
+          // тож слот із єдиним вільним місцем для нього вже повний
+          const freeNeeded = item.type === 'pair' ? 2 : 1
+          const full = item.capacity > 0 && item.capacity - item.booked < freeNeeded
           const percent = item.capacity > 0 ? Math.round(item.booked / item.capacity * 100) : 0
           const bookingLink = `${origin}${STUDIOS[studioId]?.basePath ?? ''}?slot=${encodeURIComponent(item.eventId || item.id)}`
 
@@ -223,7 +226,8 @@ export default function ScheduleScreen({ past = false }: { past?: boolean }) {
               </div>
 
               <div className={styles.side}>
-                {item.type === 'group' && !past && (
+                {/* Посилання на запис є і в 1+1 — саме ним запрошують на цей формат */}
+                {(item.type === 'group' || item.type === 'pair') && !past && (
                   full
                     ? <span className={`${ui.btn} ${ui.btnSmall} ${ui.btnFull}`}>Місць немає</span>
                     : <CopyButton text={bookingLink} label="Копіювати посилання" className={`${ui.btn} ${ui.btnSmall}`} />
@@ -335,7 +339,12 @@ function AddMkDialog({
             <button
               key={id}
               className={`${ui.segment} ${type === id ? ui.segmentActive : ''}`}
-              onClick={() => setType(id)}
+              onClick={() => {
+                setType(id)
+                // На 1+1 місця рахуються парами, тож непарна місткість лишила б
+                // одне місце, на яке ніхто не зможе записатись
+                if (id === 'pair' && capacity % 2 === 1) setCapacity(capacity + 1)
+              }}
             >
               {{ group: 'Груповий', pair: '1+1', kids: 'Дитячий', indiv: 'Індивідуальний' }[id]}
             </button>
@@ -356,10 +365,19 @@ function AddMkDialog({
             <div className={ui.field}>
               <label className={ui.label}>Максимум учасників</label>
               <div className={ui.stepper}>
-                <button className={ui.stepBtn} onClick={() => setCapacity((n) => Math.max(1, n - 1))}>−</button>
+                <button
+                  className={ui.stepBtn}
+                  onClick={() => setCapacity((n) => Math.max(type === 'pair' ? 2 : 1, n - 1))}
+                >−</button>
                 <span className={ui.stepVal}>{capacity}</span>
                 <button className={ui.stepBtn} onClick={() => setCapacity((n) => n + 1)}>+</button>
               </div>
+              {type === 'pair' && (
+                <span className={ui.fieldNote}>
+                  {Math.floor(capacity / 2)} {Math.floor(capacity / 2) === 1 ? 'пара' : Math.floor(capacity / 2) < 5 ? 'пари' : 'пар'}
+                  {capacity % 2 === 1 && ' · одне місце лишиться незайнятим'}
+                </span>
+              )}
             </div>
           )}
 
