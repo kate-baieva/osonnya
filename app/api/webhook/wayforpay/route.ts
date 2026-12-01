@@ -28,9 +28,9 @@ import {
   safeSend,
 } from '@/lib/client-mail'
 import { renderCertificateImage } from '@/lib/certificate-image'
-import { getStudio } from '@/lib/studios'
-import { getSpreadsheetId } from '@/lib/studios'
+import { getStudio, getSpreadsheetId } from '@/lib/studios'
 import { isPairPieces, pairComment } from '@/lib/mk-format'
+import { pluralLessons } from '@/lib/mk-subscription'
 
 export async function POST(req: NextRequest) {
   let payload: Record<string, unknown>
@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
           return NextResponse.json(buildWebhookResponse(orderReference))
         }
 
-        const pricePerPerson = pend.studio === 'if' ? 700 : 650
+        const pricePerPerson = getStudio(pend.studio)?.pricePerPerson ?? 650
         const clientFullName = await findOrCreateClient(
           p.name as string, p.surname as string, p.phone as string,
           (p.instagram as string) || undefined, spreadsheetId,
@@ -170,7 +170,7 @@ export async function POST(req: NextRequest) {
         // ── Новий формат: дані закодовані в orderReference ──────────────
         const studioId      = orderData.studio ?? 'sumy'
         const spreadsheetId = getSpreadsheetId(studioId)
-        const pricePerPerson = orderData.studio === 'if' ? 700 : 650
+        const pricePerPerson = getStudio(studioId)?.pricePerPerson ?? 650
 
         console.log(`[webhook/wayforpay] студія=${studioId}, декодовано:`, orderData)
 
@@ -180,20 +180,25 @@ export async function POST(req: NextRequest) {
         )
 
         // ── Покупка сертифіката ──────────────────────────────────────────
-        // tp: 'cert-purchase' (старий), 'cp' (звичайний), 'cpg' (груповий)
+        // tp: 'cert-purchase' (старий), 'cp' (звичайний), 'cpg' (груповий),
+        //     'cps' (абонемент)
         const tp = orderData.tp as string
-        if (tp === 'cert-purchase' || tp === 'cp' || tp === 'cpg') {
+        if (tp === 'cert-purchase' || tp === 'cp' || tp === 'cpg' || tp === 'cps') {
           // certCode зберігається як 'cc' (нові замовлення) або 'certCode' (старий формат)
           const certCode = orderData.cc ?? (orderData as unknown as Record<string, string>).certCode
           if (!certCode) {
             console.error('[webhook/wayforpay] ❌ cert-purchase без certCode/cc')
           } else {
-            // Формат: tp='cpg' → груповий; інакше 2 особи → парний; решта → індивідуальний
+            // Формат: tp='cpg' → груповий; 'cps' → абонемент; інакше
+            // 2 особи → парний; решта → індивідуальний
             const isGroup = tp === 'cpg'
-            // Для таблиці парний — це individual: у списку колонки «MK Type»
-            // є лише group і individual. Для листа назва лишається повною.
+            const lessons = tp === 'cps' ? orderData.ls ?? null : null
+            // Для таблиці і парний, і абонемент — це individual: у списку
+            // колонки «MK Type» є лише group і individual. Для листа назва
+            // лишається повною.
             const mkType = isGroup ? MK_TYPE_GROUP : MK_TYPE_INDIVIDUAL
             const mkTypeLabel = isGroup ? `Груповий МК (${orderData.c} учасн.)`
+              : lessons != null ? `Абонемент ${lessons} ${pluralLessons(lessons)}`
               : orderData.c === 2 ? 'Парний МК'
               : `Індивідуальний МК (${orderData.c} учасн.)`
             const certPrice = orderData.amt ?? paidAmount
@@ -237,6 +242,7 @@ export async function POST(req: NextRequest) {
               try {
                 const imageBuffer = await renderCertificateImage({
                   certCode, peopleCount: orderData.c, isGroup, expiresAt,
+                  mkLabel: mkTypeLabel,
                   instagram: studio?.instagramHandle ?? '@osonnya.ceramics',
                 })
                 await sendDigitalCertEmail({

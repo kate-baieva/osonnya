@@ -3,6 +3,8 @@ import crypto from 'crypto'
 import { config } from './config'
 import { sheetMkType } from './mk-type'
 import { isPairType, pairPriceLabel } from './mk-format'
+import { PARTY_EXTRA_HOUR_LABEL, partyPriceLabel } from './mk-party'
+import { isSubscriptionLabel } from './mk-subscription'
 import type { Slot } from '@/types'
 
 function getAuth() {
@@ -610,65 +612,119 @@ export async function validateCertificate(
   return { valid: false, reason: 'Сертифікат не знайдено' }
 }
 
-// ─── Individual Prices ───────────────────────────────────────────────────────
+// ─── Ціни ───────────────────────────────────────────────────────────────────
 
+/**
+ * Рядок з аркуша «Prices».
+ *
+ * `priceWeekday` / `priceWeekend` — завжди **сума за весь майстер-клас**,
+ * навіть коли в аркуші стоїть ціна за особу: множення робиться тут, в одному
+ * місці, щоб решта застосунку працювала з сумами, як працювала завжди.
+ */
 export interface IndividualPrice {
   peopleCount: number
   label: string
   priceWeekday: number
   priceWeekend: number | null  // null для студій без різниці будній/вихідний
+  /** Ціна за особу з колонки E, якщо вона там є — лише щоб показати на екрані */
+  pricePerPerson: number | null
 }
 
-// Спільна логіка читання аркуша Prices
+/** Формат, до якого належить рядок аркуша «Prices» */
+export type PriceKind = 'group' | 'individual' | 'pair' | 'party' | 'subscription'
+
+/**
+ * До якого формату належить рядок. Визначаємо **за назвою**: колонка «Amount»
+ * місцями має друкарські помилки, а «Comment» у франківській таблиці зайнята
+ * приміткою.
+ *
+ * Усе, чого немає в цьому переліку (оренда, абонементи, додаткова година
+ * святкування), у списки цін не потрапляє навмисно: ці рядки або читаються
+ * окремо, або в застосунку не потрібні. Додала новий формат в аркуш — додай
+ * його і сюди, інакше він просто не з'явиться.
+ */
+function priceKind(service: string): PriceKind | null {
+  const low = service.trim().toLowerCase()
+  if (!low || low.includes('service') || low.includes('оренд')) return null
+  if (isPairType(service)) return 'pair'
+  if (isSubscriptionLabel(service)) return 'subscription'
+  if (low.includes('дитяче свято')) return 'party'
+  if (low.includes('груповий')) return 'group'
+  if (low.includes('індивідуальний') || low.includes('парний')) return 'individual'
+  return null
+}
+
+function priceNumber(value: string | undefined): number | null {
+  const parsed = parseInt(String(value ?? '').trim())
+  return isNaN(parsed) ? null : parsed
+}
+
+/**
+ * Скільки осіб у форматі. Беремо з назви рядка, а не з «Amount» — там є
+ * друкарські помилки (в сумській таблиці «на 4 людини» має Amount = 3).
+ */
+function pricePeopleCount(service: string, kind: PriceKind): number | null {
+  const fromName = service.match(/(\d+)\s*(люд|діт|осіб|особ)/)
+  if (fromName) return parseInt(fromName[1])
+  // В абонементі число в назві — це заняття, а не люди: сертифікат завжди
+  // на одну особу. Інакше «Абонемент 3 заняття» став би форматом на трьох.
+  if (kind === 'subscription') return 1
+  // Назви, у яких кількості немає: «Парний МК» — двоє, «Груповий МК» — ціна
+  // за одну особу, «МК 1+1» — завжди двоє.
+  if (service.trim().toLowerCase().includes('парний')) return 2
+  if (kind === 'pair') return 2
+  if (kind === 'group') return 1
+  return null
+}
+
+/** Усі рядки аркуша «Prices», одним кешованим читанням на студію */
+async function readPricesRows(spreadsheetId: string): Promise<string[][]> {
+  return readValues(spreadsheetId, 'Prices!A1:F40')
+}
+
+/**
+ * Спільна логіка читання аркуша «Prices».
+ *
+ * Колонки: A назва · B Amount (не читаємо) · C сума буднього дня ·
+ * D сума вихідного (у Сумах; у Франківську там примітка) ·
+ * **E ціна за особу** · F ціна за особу у вихідний.
+ *
+ * Колонка E з'явилася 01.12.2026 разом із новим способом рахування: якщо вона
+ * заповнена, сума = ціна за особу × кількість осіб, а C лишається
+ * людиночитним підсумком і запасним варіантом. Так аркуш і код не можуть
+ * розійтися: поки E порожня, усе працює по-старому, за сумами з C.
+ *
+ * Виняток — формат 1+1: там сума фіксована на двох і її множити не можна,
+ * тож колонку E для цих рядків не читаємо взагалі.
+ */
 async function parsePricesSheet(
   spreadsheetId: string,
-  includeGroup: boolean,   // чи включати Груповий МК
-  onlyPair = false,        // лише рядки формату 1+1
+  kinds: PriceKind[],
 ): Promise<IndividualPrice[]> {
-  const sheets = getSheets()
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId,
-    range: 'Prices!A1:D25',
-  })
-
-  const rows = (res.data.values ?? []) as string[][]
+  const rows = await readPricesRows(spreadsheetId)
   const result: IndividualPrice[] = []
 
   for (const row of rows) {
-    const service   = (row[0] ?? '').trim()
-    const price1Str = (row[2] ?? '').trim()
-    const price2Str = (row[3] ?? '').trim()
+    const service = (row[0] ?? '').trim()
+    const kind = priceKind(service)
+    if (!kind || !kinds.includes(kind)) continue
 
-    if (!service || !price1Str) continue
-    const low = service.toLowerCase()
-
-    // Завжди пропускаємо: заголовки та Оренда
-    if (low.includes('service') || low.includes('оренд')) continue
-
-    // Формат 1+1 — окремий список. Він не індивідуальний (інакше зіткнувся б
-    // із Парним МК, де теж дві особи) і поки не продається сертифікатом,
-    // тож із решти вибірок його прибираємо, а в свою беремо тільки його.
-    const isPair = isPairType(service)
-    if (isPair !== onlyPair) continue
-
-    // Груповий МК — включаємо лише якщо потрібно
-    if (!includeGroup && low.includes('груповий')) continue
-
-    // Кількість учасників — з назви (бо в Amount є друкарські помилки)
-    const nameMatch = service.match(/(\d+)\s*люд/)
-    let peopleCount: number | null = nameMatch ? parseInt(nameMatch[1]) : null
-    if (!peopleCount) {
-      if (isPair)                   peopleCount = 2
-      if (low.includes('парний'))   peopleCount = 2
-      if (low.includes('груповий')) peopleCount = 1
-    }
+    const peopleCount = pricePeopleCount(service, kind)
     if (!peopleCount) continue
 
-    const priceWeekday = parseInt(price1Str)
-    const priceWeekend = price2Str && !isNaN(parseInt(price2Str)) ? parseInt(price2Str) : null
-    if (isNaN(priceWeekday)) continue
+    let priceWeekday = priceNumber(row[2])
+    let priceWeekend = priceNumber(row[3])
 
-    result.push({ peopleCount, label: service, priceWeekday, priceWeekend })
+    const perPerson = kind === 'pair' ? null : priceNumber(row[4])
+    if (perPerson != null) {
+      priceWeekday = perPerson * peopleCount
+      const perPersonWeekend = priceNumber(row[5])
+      priceWeekend = perPersonWeekend != null ? perPersonWeekend * peopleCount : null
+    }
+
+    if (priceWeekday == null) continue
+
+    result.push({ peopleCount, label: service, priceWeekday, priceWeekend, pricePerPerson: perPerson })
   }
 
   return result.sort((a, b) => a.peopleCount - b.peopleCount)
@@ -676,17 +732,23 @@ async function parsePricesSheet(
 
 // Тільки індивідуальні МК (для сторінки індивідуального запису)
 export async function getIndividualPrices(spreadsheetId?: string): Promise<IndividualPrice[]> {
-  return parsePricesSheet(spreadsheetId ?? config.spreadsheetId, false)
+  return parsePricesSheet(spreadsheetId ?? config.spreadsheetId, ['individual'])
 }
 
-// Всі типи МК — для сертифікатів
+// Все, на що продається сертифікат: груповий за особу, індивідуальні
+// (разом із «Парним МК») і абонементи на кілька занять
 export async function getAllMkPrices(spreadsheetId?: string): Promise<IndividualPrice[]> {
-  return parsePricesSheet(spreadsheetId ?? config.spreadsheetId, true)
+  return parsePricesSheet(spreadsheetId ?? config.spreadsheetId, ['group', 'individual', 'subscription'])
 }
 
 // Ціни формату 1+1: один виріб на двох і два окремі вироби
 export async function getPairPrices(spreadsheetId?: string): Promise<IndividualPrice[]> {
-  return parsePricesSheet(spreadsheetId ?? config.spreadsheetId, true, true)
+  return parsePricesSheet(spreadsheetId ?? config.spreadsheetId, ['pair'])
+}
+
+// Ціни дитячого свята — рядок на кожну кількість дітей
+export async function getPartyPrices(spreadsheetId?: string): Promise<IndividualPrice[]> {
+  return parsePricesSheet(spreadsheetId ?? config.spreadsheetId, ['party'])
 }
 
 /**
@@ -709,6 +771,48 @@ export async function resolvePairPrice(
   const dow = new Date(y, m - 1, d).getDay()
   const weekend = dow === 0 || dow === 6
   return weekend && entry.priceWeekend != null ? entry.priceWeekend : entry.priceWeekday
+}
+
+/**
+ * Ціна додаткової години святкування — окремий рядок аркуша «Prices».
+ * У списки цін він не потрапляє: це не формат МК, а доплата.
+ */
+export async function getExtraHourPrice(spreadsheetId?: string): Promise<number | null> {
+  const rows = await readPricesRows(spreadsheetId ?? config.spreadsheetId)
+  const label = PARTY_EXTRA_HOUR_LABEL.trim().toLowerCase()
+  const row = rows.find((r) => (r[0] ?? '').trim().toLowerCase() === label)
+  if (!row) return null
+  return priceNumber(row[4]) ?? priceNumber(row[2])
+}
+
+/**
+ * Сума дитячого свята — завжди з аркуша, ніколи з браузера.
+ * Шукає рядок за точною назвою («Дитяче свято на 5 дітей»), бо кількість
+ * дітей збігається з кількістю людей в індивідуальному МК.
+ * Повертає null, якщо такого рядка немає або додаткову годину нема за чим
+ * порахувати: краще не записати, ніж узяти суму зі стелі.
+ */
+export async function resolvePartyPrice(
+  childrenCount: number,
+  extraHour: boolean,
+  dateStr: string,
+  spreadsheetId?: string,
+): Promise<number | null> {
+  const prices = await getPartyPrices(spreadsheetId)
+  const label = partyPriceLabel(childrenCount).toLowerCase()
+  const entry = prices.find((p) => p.label.trim().toLowerCase() === label)
+  if (!entry) return null
+
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const dow = new Date(y, m - 1, d).getDay()
+  const weekend = dow === 0 || dow === 6
+  const base = weekend && entry.priceWeekend != null ? entry.priceWeekend : entry.priceWeekday
+
+  if (!extraHour) return base
+
+  const extra = await getExtraHourPrice(spreadsheetId)
+  if (extra == null) return null
+  return base + extra
 }
 
 // Повертає наступний числовий номер сертифіката (продовжує наявну нумерацію).

@@ -6,6 +6,12 @@ export interface StudioInfo {
   address: string
   instagramHandle: string
   instagramHighlightsUrl: string
+  /**
+   * Ціна групового МК за особу. Живе тут, а не в аркуші «Prices»:
+   * сторінка запису показує її в браузері, а `/api/register` рахує по ній суму.
+   * У «Prices» рядок «Груповий МК» теж є — з нього беруться сертифікати,
+   * тож при зміні ціни правити треба **обидва місця**.
+   */
   pricePerPerson: number
   basePath: string    // '/sumy' або '/if'
   successPath: string // '/sumy/success' або '/if/success'
@@ -32,7 +38,7 @@ export const STUDIOS: Record<string, StudioInfo> = {
     address: 'вулиця Національної гвардії, 14Ю (ЖК "Паркове містечко")',
     instagramHandle: '@osonnya.ceramics.if',
     instagramHighlightsUrl: 'https://www.instagram.com/osonnya.ceramics.if/',
-    pricePerPerson: 700,
+    pricePerPerson: 900, // з 01.12.2026, було 700
     basePath: '/if',
     successPath: '/if/success',
   },
