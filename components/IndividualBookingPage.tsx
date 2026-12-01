@@ -9,6 +9,8 @@ import { STUDIOS } from '@/lib/studios'
 import type { IndividualPrice } from '@/lib/google-sheets'
 import styles from './IndividualBookingPage.module.css'
 import LegalLinks from './LegalLinks'
+import type { MkLinkFormat } from '@/lib/mk-link'
+import { PARTY_TITLE, PARTY_HOURS } from '@/lib/mk-party'
 
 const PREPAYMENT = 700
 
@@ -20,6 +22,8 @@ interface BookingParams {
   time: string     // HH:MM
   peopleCount: number
   totalPrice: number
+  /** Яким форматом виписали посилання. Старі посилання формату не мають — це 'mk' */
+  format?: MkLinkFormat
 }
 
 const formSchema = z.object({
@@ -74,6 +78,8 @@ export default function IndividualBookingPage({ studioId }: { studioId: string }
 
   const [params, setParams] = useState<BookingParams | null>(null)
   const [prices, setPrices] = useState<IndividualPrice[]>([])
+  const [extraHourPrice, setExtraHourPrice] = useState<number | null>(null)
+  const [extraHour, setExtraHour] = useState(false)
   const [peopleCount, setPeopleCount] = useState(0)
   const [payMethod, setPayMethod] = useState<'card' | 'certificate'>('card')
   const [certCode, setCertCode] = useState('')
@@ -101,16 +107,29 @@ export default function IndividualBookingPage({ studioId }: { studioId: string }
     }
   }, [searchParams])
 
+  // Дитяче свято живе в інших рядках аркуша, ніж індивідуальний МК,
+  // і має власну доплату за годину святкування
+  const isParty = params?.format === 'party'
+
   // Завантажуємо ціни
   useEffect(() => {
-    if (!studioId) return
-    fetch(`/api/individual-prices?studio=${studioId}`)
+    if (!studioId || !params) return
+    const url = isParty
+      ? `/api/party-prices?studio=${studioId}`
+      : `/api/individual-prices?studio=${studioId}`
+    fetch(url)
       .then((r) => r.json())
-      .then((data: IndividualPrice[]) => { if (Array.isArray(data)) setPrices(data) })
-  }, [studioId])
+      .then((data: IndividualPrice[] | { prices: IndividualPrice[]; extraHour: number | null }) => {
+        const list = Array.isArray(data) ? data : data.prices
+        if (Array.isArray(list)) setPrices(list)
+        if (!Array.isArray(data)) setExtraHourPrice(data.extraHour)
+      })
+  }, [studioId, params, isParty])
 
   const weekend    = params ? isWeekend(params.date) : false
-  const totalPrice = prices.length > 0 ? (getPrice(prices, peopleCount, weekend) ?? 0) : (params?.totalPrice ?? 0)
+  const basePrice  = prices.length > 0 ? (getPrice(prices, peopleCount, weekend) ?? 0) : (params?.totalPrice ?? 0)
+  const extraCost  = isParty && extraHour && extraHourPrice != null ? extraHourPrice : 0
+  const totalPrice = basePrice + extraCost
   const remainder  = Math.max(0, totalPrice - PREPAYMENT)
 
   const availableCounts = prices.map((p) => p.peopleCount)
@@ -169,6 +188,9 @@ export default function IndividualBookingPage({ studioId }: { studioId: string }
     date: params!.date,
     time: params!.time,
     totalPrice,
+    // Суму сервер перерахує сам; формат і годину — ні, їх треба передати
+    format: isParty ? 'party' : 'mk',
+    ...(isParty ? { extraHour } : {}),
     ...(skipPayment ? { skipPayment: true } : {}),
   })
 
@@ -250,7 +272,9 @@ export default function IndividualBookingPage({ studioId }: { studioId: string }
       {/* Заголовок */}
       <div className={styles.header}>
         <h1 className={styles.title}>
-          Запис на «{priceEntry?.label ?? `Індивідуальний майстер-клас на ${peopleCount} людей`}»
+          Запис на «{isParty
+            ? PARTY_TITLE
+            : priceEntry?.label ?? `Індивідуальний майстер-клас на ${peopleCount} людей`}»
         </h1>
         <div className={styles.meta}>
           <span className={styles.metaItem}>📅 {formatDate(params.date)}</span>
@@ -267,7 +291,7 @@ export default function IndividualBookingPage({ studioId }: { studioId: string }
       <div className={styles.priceCard}>
         <div className={styles.priceRow}>
           <div className={styles.countField}>
-            <span className={styles.priceLabel}>Кількість учасників</span>
+            <span className={styles.priceLabel}>{isParty ? 'Кількість дітей' : 'Кількість учасників'}</span>
             <div className={styles.counter}>
               <button type="button" className={styles.counterBtn}
                 disabled={peopleCount <= minCount} onClick={() => changeCount(-1)}>−</button>
@@ -281,9 +305,42 @@ export default function IndividualBookingPage({ studioId }: { studioId: string }
             <span className={styles.priceValue}>{totalPrice.toLocaleString('uk-UA')} грн</span>
           </div>
         </div>
+        {/* Розкладка суми: щоб число не виглядало як узяте зі стелі */}
+        {priceEntry?.pricePerPerson != null && (
+          <p className={styles.perPerson}>
+            {peopleCount} × {priceEntry.pricePerPerson.toLocaleString('uk-UA')} грн
+            {extraCost > 0 && ` + година святкування ${extraCost.toLocaleString('uk-UA')} грн`}
+          </p>
+        )}
+
+        {/* Додаткову годину обирає сама людина — майстриня її не вгадує */}
+        {isParty && extraHourPrice != null && (
+          <label className={styles.extraHourRow}>
+            <input
+              type="checkbox"
+              checked={extraHour}
+              onChange={(e) => setExtraHour(e.target.checked)}
+            />
+            <span>
+              Додаткова година в студії для святкування
+              {' — '}<strong>{extraHourPrice.toLocaleString('uk-UA')} грн</strong>
+              <span className={styles.extraHourNote}>
+                Саме ліплення триває {String(PARTY_HOURS).replace('.', ',')} години.
+                Година зверху — це вже торт і подарунки.
+              </span>
+            </span>
+          </label>
+        )}
+
         <p className={styles.prepayNote}>
           ⏰ Час бронюється після внесення передоплати у розмірі {PREPAYMENT} грн
         </p>
+        {isParty && (
+          <p className={styles.prepayNote}>
+            🔥 Випал і глазурування — окремо за кожен виріб, за прайсом студії.
+            Порахуємо після свята, коли буде видно, що саме лишаєте на випал.
+          </p>
+        )}
       </div>
 
       {/* Форма */}
@@ -329,7 +386,9 @@ export default function IndividualBookingPage({ studioId }: { studioId: string }
         </div>
 
 
-        {/* Спосіб оплати */}
+        {/* Спосіб оплати. На дитячому святі його немає: сертифіката й
+            промокоду на цей формат поки не продаємо. */}
+        {!isParty && (
         <div className={styles.field}>
           <label>Спосіб оплати</label>
           <div className={styles.payToggle}>
@@ -345,9 +404,10 @@ export default function IndividualBookingPage({ studioId }: { studioId: string }
             </button>
           </div>
         </div>
+        )}
 
         {/* Блок сертифікату */}
-        {payMethod === 'certificate' && (
+        {!isParty && payMethod === 'certificate' && (
           <div className={styles.certBlock}>
             <label className={styles.certLabel}>Код сертифікату</label>
             <div className={styles.certRow}>
@@ -381,7 +441,7 @@ export default function IndividualBookingPage({ studioId }: { studioId: string }
             </div>
             {remainder > 0 && (
               <div className={styles.payLater}>
-                До сплати під час майстер-класу — {remainder.toLocaleString('uk-UA')} грн
+                До сплати під час {isParty ? 'свята' : 'майстер-класу'} — {remainder.toLocaleString('uk-UA')} грн
               </div>
             )}
           </div>

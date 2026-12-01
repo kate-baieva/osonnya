@@ -1,6 +1,7 @@
 import { getSheetsClient, readValues } from './google-sheets'
 import { getSpreadsheetId } from './studios'
 import { insertRowAfterData } from './sheet-rows'
+import { isPartyComment, PARTY_TITLE_SHORT } from './mk-party'
 
 // Розклад зводиться з двох аркушів:
 //   «Group MKs»   — слоти, на які записує сайт
@@ -179,21 +180,29 @@ async function readIndividual(studioId: string): Promise<ScheduleItem[]> {
   const { getOrders } = await import('./orders')
   const orders = await getOrders(studioId)
 
-  const byKey = new Map<string, { people: number; master: string; rowIndex: number; raw: string }>()
+  const byKey = new Map<string, {
+    people: number; master: string; rowIndex: number; raw: string; party: boolean
+  }>()
   for (const order of orders) {
     if (!order.mkKey) continue
     if (normalize(order.type) !== 'individual') continue
+
+    // Дитяче свято — такий самий individual; упізнається лише за позначкою
+    // в «Comment», і тільки звідси розклад може підписати його як свято
+    const party = isPartyComment(order.comment)
 
     const found = byKey.get(order.mkKey)
     if (found) {
       found.people += order.people
       if (!found.master && order.master) found.master = order.master
+      if (party) found.party = true
     } else {
       byKey.set(order.mkKey, {
         people: order.people,
         master: order.master,
         rowIndex: order.rowIndex,
         raw: order.mkDatetime,
+        party,
       })
     }
   }
@@ -210,7 +219,7 @@ async function readIndividual(studioId: string): Promise<ScheduleItem[]> {
       date,
       time,
       type: 'indiv' as MkType,
-      title: '',
+      title: value.party ? PARTY_TITLE_SHORT : '',
       capacity: value.people,
       booked: value.people,
       master: value.master,

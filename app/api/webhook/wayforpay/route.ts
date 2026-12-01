@@ -31,6 +31,7 @@ import { renderCertificateImage } from '@/lib/certificate-image'
 import { getStudio, getSpreadsheetId } from '@/lib/studios'
 import { isPairPieces, pairComment } from '@/lib/mk-format'
 import { pluralLessons } from '@/lib/mk-subscription'
+import { partyComment } from '@/lib/mk-party'
 
 export async function POST(req: NextRequest) {
   let payload: Record<string, unknown>
@@ -261,14 +262,20 @@ export async function POST(req: NextRequest) {
           return NextResponse.json(buildWebhookResponse(orderReference))
         }
 
-        // ── Бронювання МК (груповий або індивідуальний) ──────────────────
-        const isIndividual = orderData.tp === 'individual'
+        // ── Бронювання МК (груповий, індивідуальний або дитяче свято) ────
+        // Свято для таблиці — такий самий individual; відрізняє його лише
+        // позначка в «Comment», з якої майстриня дізнається, що це свято,
+        // скільком дітям готувати місця й чи лишаються вони ще на годину.
+        const isParty = orderData.tp === 'party'
+        const isIndividual = orderData.tp === 'individual' || isParty
 
         const rowIndex = await appendOrder({
           clientFullName,
           mkDatetime: orderData.d,
           peopleCount: orderData.c,
-          orderReference,
+          orderReference: isParty
+            ? partyComment(orderData.c, orderData.eh === 1, orderReference)
+            : orderReference,
           status: orderData.st === 'cert+payment' ? 'certificate' : 'booked',
           ...(isIndividual
             ? { totalAmount: orderData.amt, mkType: 'individual' }

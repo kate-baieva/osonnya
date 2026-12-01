@@ -6,8 +6,12 @@ import {
   validateCertificate,
   redeemCertificate,
   getIndividualPrices,
+  resolvePartyPrice,
 } from '@/lib/google-sheets'
 import { resolveIndividualPrice } from '@/lib/pricing'
+import {
+  PARTY_MIN_CHILDREN, PARTY_MAX_CHILDREN, isPartyChildrenCount, partyComment,
+} from '@/lib/mk-party'
 import { createInvoice, encodeOrderData } from '@/lib/wayforpay'
 import { getStudio, getSpreadsheetId } from '@/lib/studios'
 import { z } from 'zod'
@@ -19,6 +23,10 @@ const INDIVIDUAL_PREPAYMENT = 700
 const bodySchema = formSchema.extend({
   email:           z.string().email('Некоректний email').max(100),
   studio:          z.string().min(1),
+  // Формат приходить із посилання, яке виписала адмінка
+  format:          z.enum(['mk', 'party']).default('mk'),
+  // Додаткову годину святкування людина обирає сама на сторінці оплати
+  extraHour:       z.boolean().optional(),
   date:            z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Некоректна дата'),
   time:            z.string().regex(/^\d{1,2}:\d{2}$/, 'Некоректний час'),
   // totalPrice клієнта НЕ використовується — рахується на сервері
@@ -43,7 +51,26 @@ export async function POST(req: NextRequest) {
 
   const { name, surname, phone, instagram, email, peopleCount,
           studio: studioId, date, time, certificateCode,
-          skipPayment } = parsed.data
+          format, skipPayment } = parsed.data
+
+  const isParty = format === 'party'
+  const extraHour = isParty && parsed.data.extraHour === true
+
+  if (isParty && !isPartyChildrenCount(peopleCount)) {
+    return NextResponse.json(
+      { error: `Дитяче свято — від ${PARTY_MIN_CHILDREN} до ${PARTY_MAX_CHILDREN} дітей` },
+      { status: 400 },
+    )
+  }
+
+  // Сертифіката й промокоду на свято немає: відсоток від суми, яка залежить
+  // від кількості дітей і додаткової години, дає сюрпризи обом сторонам.
+  if (isParty && certificateCode) {
+    return NextResponse.json(
+      { error: 'Сертифікат на дитяче свято не діє' },
+      { status: 400 },
+    )
+  }
 
   const studio = getStudio(studioId)
   if (!studio) return NextResponse.json({ error: 'Невідома студія' }, { status: 400 })
@@ -54,11 +81,14 @@ export async function POST(req: NextRequest) {
   // ── Ціна рахується на сервері з таблиці Prices (НЕ довіряємо клієнту) ──────
   let totalPrice: number
   try {
-    const prices = await getIndividualPrices(spreadsheetId)
-    const resolved = resolveIndividualPrice(prices, peopleCount, date)
+    const resolved = isParty
+      ? await resolvePartyPrice(peopleCount, extraHour, date, spreadsheetId)
+      : resolveIndividualPrice(await getIndividualPrices(spreadsheetId), peopleCount, date)
     if (resolved === null) {
       return NextResponse.json(
-        { error: 'Невідома кількість учасників для індивідуального МК' },
+        { error: isParty
+          ? 'Вартість свята на таку кількість дітей не налаштована. Напишіть нам, будь ласка, в дірект.'
+          : 'Невідома кількість учасників для індивідуального МК' },
         { status: 400 }
       )
     }
@@ -129,11 +159,12 @@ export async function POST(req: NextRequest) {
   if (skipPayment && process.env.NODE_ENV === 'development') {
     try {
       const clientFullName = await findOrCreateClient(name, surname, phone, instagram, spreadsheetId, email)
+      const reference = `test_${Date.now()}`
       const rowIndex = await appendOrder({
         clientFullName,
         mkDatetime,
         peopleCount,
-        orderReference: `test_${Date.now()}`,
+        orderReference: isParty ? partyComment(peopleCount, extraHour, reference) : reference,
         status: 'booked',
         totalAmount: totalPrice,
         mkType: 'individual',
@@ -162,13 +193,18 @@ export async function POST(req: NextRequest) {
     d: mkDatetime,
     st: 'booked',
     studio: studioId,
-    tp: 'individual',
+    // Свято для таблиці — теж individual, але позначку про нього й про
+    // додаткову годину має отримати майстриня, тож тип їде окремо
+    tp: isParty ? 'party' : 'individual',
     amt: totalPrice,
+    ...(extraHour ? { eh: 1 as const } : {}),
   })
 
   try {
     const baseUrl   = process.env.NEXT_PUBLIC_BASE_URL!
-    const description = `Індивідуальний МК · ${date} о ${time} · ${peopleCount} учасн.`
+    const description = isParty
+      ? `Дитяче свято · ${date} о ${time} · ${peopleCount} дітей${extraHour ? ' · +година' : ''}`
+      : `Індивідуальний МК · ${date} о ${time} · ${peopleCount} учасн.`
     const { invoiceUrl } = await createInvoice({
       orderReference,
       description,

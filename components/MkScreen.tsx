@@ -7,6 +7,7 @@ import type { Piece } from '@/lib/piece-types'
 import type { ScheduleItem } from '@/lib/schedule'
 import { STUDIOS } from '@/lib/studios'
 import { isPairComment } from '@/lib/mk-format'
+import { isPartyComment } from '@/lib/mk-party'
 import ui from './ui.module.css'
 import { compressImage } from '@/lib/compress-image'
 import styles from './MkScreen.module.css'
@@ -168,6 +169,12 @@ export default function MkScreen({
                     {isPairComment(order.comment) && (
                       <span className={styles.notePair}>
                         1+1 · {order.comment.split(' · ')[1] ?? 'дорослий + дитина'}
+                      </span>
+                    )}
+                    {/* Те саме для свята: скільки дітей і чи лишаються ще на годину */}
+                    {isPartyComment(order.comment) && (
+                      <span className={styles.notePair}>
+                        {order.comment.split(' · ').slice(0, -1).join(' · ')}
                       </span>
                     )}
                     {cancelled && <span className={styles.note}>запис скасовано — місце вільне</span>}

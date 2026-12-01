@@ -22,6 +22,9 @@ export const PARTY_AGE_TO = 13
 /** Назва, яку бачить клієнт */
 export const PARTY_TITLE = 'Дитяче свято в студії'
 
+/** Підпис у розкладі й списках майстер-класів */
+export const PARTY_TITLE_SHORT = 'Дитяче свято'
+
 /** Скільки триває саме майстер-клас, без додаткової години */
 export const PARTY_HOURS = 1.5
 

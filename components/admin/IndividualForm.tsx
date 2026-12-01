@@ -5,6 +5,8 @@ import type { IndividualPrice } from '@/lib/google-sheets'
 import { STUDIOS } from '@/lib/studios'
 import CopyButton from '../CopyButton'
 import StudioSwitch from '../StudioSwitch'
+import { MK_LINK_FORMATS, type MkLinkFormat } from '@/lib/mk-link'
+import { PARTY_MIN_CHILDREN, PARTY_MAX_CHILDREN } from '@/lib/mk-party'
 import ui from '../ui.module.css'
 
 function isWeekend(dateStr: string): boolean {
@@ -28,7 +30,11 @@ export default function IndividualForm() {
   const today = new Date().toISOString().split('T')[0]
 
   const [studioId, setStudioId] = useState('sumy')
+  // Формат вибирається тут, бо від нього залежить, з яких рядків аркуша
+  // береться ціна і що побачить людина за посиланням
+  const [format, setFormat] = useState<MkLinkFormat>('mk')
   const [prices, setPrices] = useState<IndividualPrice[]>([])
+  const [extraHour, setExtraHour] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [date, setDate] = useState('')
   const [time, setTime] = useState('')
@@ -36,19 +42,25 @@ export default function IndividualForm() {
   const [link, setLink] = useState<string | null>(null)
 
   const studio = STUDIOS[studioId]
+  const isParty = format === 'party'
 
   useEffect(() => {
     setLoading(true)
     setLink(null)
-    fetch(`/api/individual-prices?studio=${studioId}`)
+    const url = isParty
+      ? `/api/party-prices?studio=${studioId}`
+      : `/api/individual-prices?studio=${studioId}`
+    fetch(url)
       .then((r) => r.json())
-      .then((data: IndividualPrice[]) => {
-        if (!Array.isArray(data)) return
-        setPrices(data)
-        if (data.length > 0) setPeopleCount(data[0].peopleCount)
+      .then((data: IndividualPrice[] | { prices: IndividualPrice[]; extraHour: number | null }) => {
+        const list = Array.isArray(data) ? data : data.prices
+        if (!Array.isArray(list)) return
+        setPrices(list)
+        setExtraHour(Array.isArray(data) ? null : data.extraHour)
+        if (list.length > 0) setPeopleCount(list[0].peopleCount)
       })
       .finally(() => setLoading(false))
-  }, [studioId])
+  }, [studioId, isParty])
 
   const priceEntry = prices.find((p) => p.peopleCount === peopleCount)
   const weekend = date ? isWeekend(date) : false
@@ -72,7 +84,7 @@ export default function IndividualForm() {
 
   const generate = () => {
     if (!totalPrice) return
-    const payload = { studio: studioId, date, time, peopleCount, totalPrice }
+    const payload = { studio: studioId, date, time, peopleCount, totalPrice, format }
     const encoded = btoa(JSON.stringify(payload))
       .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     setLink(`${origin}${studio.basePath}/individual?d=${encoded}`)
@@ -88,8 +100,31 @@ export default function IndividualForm() {
       <section className={ui.card}>
         <h2 className={ui.cardTitle}>Створити посилання для запису</h2>
         <p className={ui.cardDesc}>
-          Вартість підтягується з таблиці цін — окремо для буднього дня і вихідного
+          Вартість підтягується з таблиці цін — застосунок рахує її сам, у посиланні суми немає
         </p>
+
+        <div className={ui.field} style={{ marginBottom: 14 }}>
+          <label className={ui.label}>Формат</label>
+          <div className={ui.segmented} style={{ marginBottom: 0 }}>
+            {MK_LINK_FORMATS.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={`${ui.segment} ${format === value ? ui.segmentActive : ''}`}
+                onClick={() => { setFormat(value); setLink(null) }}
+              >
+                {value === 'party' ? 'Дитяче свято' : 'Майстер-клас'}
+              </button>
+            ))}
+          </div>
+          <span className={ui.fieldNote}>
+            {isParty
+              ? `1,5 години ліплення, ${PARTY_MIN_CHILDREN}–${PARTY_MAX_CHILDREN} дітей. `
+                + 'Випал і глазурування — окремо, після свята. '
+                + 'Додаткову годину святкування людина обирає сама на сторінці оплати.'
+              : 'Ціна за учасника × кількість. Передоплата 700 грн, решта в студії.'}
+          </span>
+        </div>
 
         {loading ? (
           <p className={ui.empty}>Завантаження цін…</p>
@@ -112,7 +147,7 @@ export default function IndividualForm() {
               </div>
 
               <div className={`${ui.field} ${ui.fieldWide}`}>
-                <label className={ui.label}>Кількість учасників</label>
+                <label className={ui.label}>{isParty ? 'Кількість дітей' : 'Кількість учасників'}</label>
                 <div className={ui.stepper}>
                   <button
                     type="button" className={ui.stepBtn}
@@ -140,6 +175,14 @@ export default function IndividualForm() {
                 {totalPrice !== null ? `${totalPrice.toLocaleString('uk-UA')} грн` : '—'}
               </span>
             </div>
+
+            {priceEntry?.pricePerPerson != null && (
+              <p className={ui.fieldNote} style={{ marginTop: 8 }}>
+                {peopleCount} × {priceEntry.pricePerPerson.toLocaleString('uk-UA')} грн
+                {isParty && extraHour != null
+                  && ` · додаткова година ${extraHour.toLocaleString('uk-UA')} грн, якщо людина її обере`}
+              </p>
+            )}
 
             <button
               type="button"
