@@ -97,6 +97,26 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    // Промокод на груповий МК діє і тут: 1+1 — теж груповий майстер-клас,
+    // просто з фіксованою сумою на двох. Сертифіката на цей формат досі
+    // немає — «на 2 особи» потрапляв би то сюди, то в Парний МК.
+    let pairDiscount = 0
+    let pairPromoRow: number | undefined
+    if (promoCode) {
+      let promoResult: Awaited<ReturnType<typeof validatePromo>>
+      try {
+        promoResult = await validatePromo(promoCode, spreadsheetId, 'group')
+      } catch (err) {
+        console.error('[POST /api/register] ❌ validatePromo 1+1:', err)
+        return NextResponse.json({ error: 'Помилка перевірки промокоду. Спробуйте ще раз.' }, { status: 500 })
+      }
+      if (!promoResult.valid) {
+        return NextResponse.json({ error: promoResult.reason }, { status: 400 })
+      }
+      pairDiscount = promoResult.info.discountPercent
+      pairPromoRow = promoResult.info.rowIndex
+    }
+
     // Сума — з аркуша «Prices», ніколи з браузера. Ціна діє та, що в аркуші
     // в мить оплати: саме так стара ціна лишається за тими, хто записався
     // до її підняття.
@@ -110,7 +130,7 @@ export async function POST(req: NextRequest) {
           { status: 500 },
         )
       }
-      amount = resolved
+      amount = Math.round(resolved * (1 - pairDiscount / 100))
     } catch (err) {
       console.error('[POST /api/register] ❌ ціна 1+1:', err)
       return NextResponse.json({ error: 'Помилка розрахунку ціни. Спробуйте ще раз.' }, { status: 500 })
@@ -125,10 +145,14 @@ export async function POST(req: NextRequest) {
         peopleCount: PAIR_SEATS,
         mkDatetime: slot.datetime,
         pairPieces,
+        ...(pairPromoRow ? { promoCode, promoRowIndex: pairPromoRow, discountPercent: pairDiscount } : {}),
       }, spreadsheetId)
+      const description = pairDiscount > 0
+        ? `МК 1+1 ${slot.date} о ${slot.time} · ${pairPiecesLabel(pairPieces)} · знижка ${pairDiscount}%`
+        : `МК 1+1 ${slot.date} о ${slot.time} · ${pairPiecesLabel(pairPieces)}`
       const { invoiceUrl } = await createInvoice({
         orderReference: encodePendingRef(studioId, id),
-        description: `МК 1+1 ${slot.date} о ${slot.time} · ${pairPiecesLabel(pairPieces)}`,
+        description,
         amount,
         returnUrl: `${baseUrl}/api/payment/return?studio=${studioId}`,
       })

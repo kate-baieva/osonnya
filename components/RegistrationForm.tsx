@@ -164,8 +164,9 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
     if (!selectedSlot) return
 
     // ── Формат 1+1 ──────────────────────────────────────────────────────
-    // Своя, коротша гілка: кількість фіксована, промокод і сертифікат
-    // недоступні, оплата завжди повна й карткою.
+    // Своя, коротша гілка: кількість фіксована, сертифіката на цей формат
+    // немає, оплата завжди повна й карткою. Промокод — той самий, що й на
+    // груповий МК.
     if (isPair) {
       if (!pairConfirm) {
         setServerError(`Підтвердіть, що записуєтесь разом із дитиною ${PAIR_AGE_FROM}–${PAIR_AGE_TO} років`)
@@ -183,6 +184,7 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
             slotId: selectedSlot.id,
             studio: studioId,
             pairPieces: pieces,
+            ...(promoStatus === 'valid' ? { promoCode: promoCode.trim() } : {}),
           }),
         })
         const json = await res.json()
@@ -424,7 +426,7 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
       )}
 
       {/* Вибір способу оплати. На 1+1 його немає: сертифікат на цей формат
-          поки не продається, а знижка від фіксованої суми дає сюрпризи. */}
+          поки не продається — «на 2 особи» плутався б із Парним МК. */}
       {!isPair && (
       <div className={styles.field}>
         <label>Спосіб оплати</label>
@@ -447,8 +449,9 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
       </div>
       )}
 
-      {/* Промокод (лише для оплати карткою) */}
-      {!isPair && payMethod === 'card' && (
+      {/* Промокод — для оплати карткою, 1+1 теж: знижка на груповий МК
+          діє і на цей формат */}
+      {(isPair || payMethod === 'card') && (
         <div className={styles.certBlock}>
           <label htmlFor="promoCode" className={styles.certLabel}>Промокод (за наявності)</label>
           <div className={styles.certRow}>
@@ -538,6 +541,14 @@ export default function RegistrationForm({ selectedSlot, studioId, pricePerPerso
               {pairPrice !== null ? `${pairPrice.toLocaleString('uk-UA')} грн` : '—'}
             </span>
           </div>
+          {pairPrice !== null && promoStatus === 'valid' && promoDiscount > 0 && (
+            <div className={styles.payLine}>
+              <span className={styles.payLineText}>Знижка за промокодом · {promoDiscount}%</span>
+              <span className={styles.payLineSum}>
+                {Math.round(pairPrice * (1 - promoDiscount / 100)).toLocaleString('uk-UA')} грн
+              </span>
+            </div>
+          )}
           <p className={styles.pairPayNote}>
             <strong>Повна оплата під час запису.</strong> Доплачувати в студії не потрібно.
           </p>
