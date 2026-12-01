@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { STUDIOS } from '@/lib/studios'
 import styles from './CertificatePurchasePage.module.css'
 import LegalLinks from './LegalLinks'
+import { subscriptionLessonsLabel } from '@/lib/mk-subscription'
 
 // ─── Типи ────────────────────────────────────────────────
 
@@ -132,7 +133,8 @@ export default function CertificatePurchasePage({ studioId }: { studioId: string
           Сертифікат на «{params.mkLabel}»
         </h1>
         <p className={styles.subtitle}>
-          {pluralPeople(params.peopleCount)} · {studio?.name}
+          {/* Абонемент — єдиний формат, який міряється заняттями, а не людьми */}
+          {subscriptionLessonsLabel(params.mkLabel) ?? pluralPeople(params.peopleCount)} · {studio?.name}
         </p>
       </div>
 

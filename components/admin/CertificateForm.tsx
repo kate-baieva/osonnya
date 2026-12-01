@@ -5,6 +5,7 @@ import type { IndividualPrice } from '@/lib/google-sheets'
 import { STUDIOS } from '@/lib/studios'
 import CopyButton from '../CopyButton'
 import StudioSwitch from '../StudioSwitch'
+import { subscriptionLessonsLabel } from '@/lib/mk-subscription'
 import ui from '../ui.module.css'
 
 export default function CertificateForm() {
@@ -33,6 +34,8 @@ export default function CertificateForm() {
 
   const selected = prices[selectedIdx]
   const isGroup = selected?.label.toLowerCase().includes('груповий') ?? false
+  // Абонемент рахується заняттями, а не людьми: людина в ньому завжди одна
+  const lessonsLabel = selected ? subscriptionLessonsLabel(selected.label) : null
   const unitPrice = selected ? (selected.priceWeekend ?? selected.priceWeekday) : 0
   const totalPrice = isGroup ? unitPrice * groupCount : unitPrice
   const displayCount = isGroup ? groupCount : (selected?.peopleCount ?? 1)
@@ -78,7 +81,7 @@ export default function CertificateForm() {
 
               {selected && (
                 <div className={`${ui.field} ${ui.fieldWide}`}>
-                  <label className={ui.label}>Кількість учасників</label>
+                  <label className={ui.label}>{lessonsLabel ? 'Занять' : 'Кількість учасників'}</label>
                   {isGroup ? (
                     <div className={ui.stepper}>
                       <button
@@ -92,7 +95,9 @@ export default function CertificateForm() {
                       >+</button>
                     </div>
                   ) : (
-                    <span className={ui.sub}>{displayCount} — задано форматом</span>
+                    <span className={ui.sub}>
+                      {lessonsLabel ? `${lessonsLabel} — абонемент на одну особу` : `${displayCount} — задано форматом`}
+                    </span>
                   )}
                 </div>
               )}

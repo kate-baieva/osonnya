@@ -44,6 +44,7 @@ async function sendToBuyer(data: {
     try {
       imageBuffer = await renderCertificateImage({
         certCode: data.certCode, peopleCount: data.people, isGroup, expiresAt,
+        mkLabel: data.mkType,
         instagram: studio.instagramHandle,
       })
     } catch (error) {

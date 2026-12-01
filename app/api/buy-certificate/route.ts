@@ -8,6 +8,7 @@ import { sendPaperCertNotification, sendDigitalCertEmail } from '@/lib/mailer'
 import { sendCertificateToBuyer, safeSend } from '@/lib/client-mail'
 import { renderCertificateImage } from '@/lib/certificate-image'
 import { getStudio, getSpreadsheetId } from '@/lib/studios'
+import { subscriptionLessons } from '@/lib/mk-subscription'
 
 // Термін дії сертифіката — 3 місяці від сьогодні
 function certExpiry(): Date {
@@ -81,6 +82,9 @@ export async function POST(req: NextRequest) {
   }
   const baseUrl  = process.env.NEXT_PUBLIC_BASE_URL!
   const isGroup  = mkLabel.toLowerCase().includes('груповий')
+  // Абонемент для таблиці — теж individual: третього значення в колонці
+  // «MK Type» немає. Відрізняється він лише назвою й кількістю занять.
+  const lessons  = subscriptionLessons(mkLabel)
 
   // ── Тест-режим (тільки localhost) ──────────────────────────────────────────
   if (skipPayment && process.env.NODE_ENV === 'development') {
@@ -112,7 +116,7 @@ export async function POST(req: NextRequest) {
         }))
       } else {
         const imageBuffer = await renderCertificateImage({
-          certCode, peopleCount, isGroup,
+          certCode, peopleCount, isGroup, mkLabel,
           expiresAt: certExpiry(),
           instagram: studio.instagramHandle,
         })
@@ -146,15 +150,18 @@ export async function POST(req: NextRequest) {
     c: peopleCount,
     d: new Date().toISOString().slice(0, 10),
     studio: studioId,
-    tp: isGroup ? 'cpg' : 'cp',
+    tp: isGroup ? 'cpg' : lessons != null ? 'cps' : 'cp',
     amt: price,
     cc: certCode,
     ct: certType === 'paper' ? 'p' : 'd',
+    ...(lessons != null ? { ls: lessons } : {}),
   })
 
   try {
     const returnUrl = `${baseUrl}/api/payment/return?studio=${studioId}&certCode=${encodeURIComponent(certCode)}&certType=${certType}&mk=${encodeURIComponent(mkLabel)}&count=${peopleCount}`
-    const description = `Сертифікат · ${mkLabel} · ${peopleCount} учасн.`
+    const description = lessons != null
+      ? `Сертифікат · ${mkLabel}`
+      : `Сертифікат · ${mkLabel} · ${peopleCount} учасн.`
     const { invoiceUrl } = await createInvoice({
       orderReference,
       description,

@@ -2,6 +2,7 @@ import { getTransport } from './mailer'
 import { getStudio, type StudioInfo } from './studios'
 import { parseDatetime } from './schedule'
 import { pairPiecesLabel, type PairPieces } from './mk-format'
+import { subscriptionLessons, subscriptionLessonsLabel } from './mk-subscription'
 
 // Листи учасникам. Окремо від `mailer.ts`: там службові сповіщення студії,
 // тут те, що бачить клієнт, — і правила в них різні. Службовий лист може
@@ -338,10 +339,16 @@ export async function sendCertificateToBuyer(data: CertificateEmail): Promise<vo
 
   const isDigital = Boolean(data.imageBuffer)
 
+  // Абонемент рахується заняттями, а не людьми — «Учасників: 1» у ньому
+  // виглядало б як помилка
+  const lessons = subscriptionLessonsLabel(data.mkTypeLabel)
+
   const facts: Fact[] = [
     { label: 'Номер сертифіката', value: data.certCode, big: true },
     { label: 'Формат', value: data.mkTypeLabel },
-    { label: 'Учасників', value: String(data.peopleCount) },
+    lessons
+      ? { label: 'Занять', value: String(subscriptionLessons(data.mkTypeLabel)) }
+      : { label: 'Учасників', value: String(data.peopleCount) },
     { label: 'Діє до', value: dateLong(data.expiresAt), note: '3 місяці' },
     { label: 'Сума', value: money(data.price) },
   ]
@@ -374,7 +381,13 @@ export async function sendCertificateToBuyer(data: CertificateEmail): Promise<vo
   // Групові МК стоять у розкладі, тож час вибирають на сайті самі.
   // Індивідуальні в розкладі не живуть — час для них узгоджують зі студією,
   // тому кнопки тут немає взагалі, щоб нікого не вести в глухий кут.
-  const useBlock = data.isGroup
+  const useBlock = lessons
+    ? noteBlock('Як ним скористатись',
+      'Напишіть нам у приватні повідомлення в Instagram '
+      + `${igLink(studio)} — підкажемо найближчі дати занять і запишемо вас. `
+      + 'Кожне відвідування майстриня відмічає в студії, тож рахувати самим '
+      + 'нічого не треба.')
+    : data.isGroup
     ? [
       noteBlock('Як ним скористатись',
         'На сайті вибрати зручний час і ввести номер сертифіката замість оплати. '
@@ -452,7 +465,9 @@ export async function sendCertificateOrderCash(data: CertificateOrderCash): Prom
 
   const facts: Fact[] = [
     { label: 'Формат', value: data.mkTypeLabel },
-    { label: 'Учасників', value: String(data.peopleCount) },
+    subscriptionLessonsLabel(data.mkTypeLabel)
+      ? { label: 'Занять', value: String(subscriptionLessons(data.mkTypeLabel)) }
+      : { label: 'Учасників', value: String(data.peopleCount) },
     { label: 'Діє до', value: dateLong(data.expiresAt), note: '3 місяці' },
     { label: 'До сплати готівкою', value: money(data.price), big: true },
   ]

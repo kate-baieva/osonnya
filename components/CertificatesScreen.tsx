@@ -5,6 +5,7 @@ import type { IndividualPrice } from '@/lib/google-sheets'
 import type { Certificate } from '@/lib/certificates'
 import CopyButton from './CopyButton'
 import StudioSwitch from './StudioSwitch'
+import { subscriptionLessonsLabel } from '@/lib/mk-subscription'
 import ui from './ui.module.css'
 import styles from './MkScreen.module.css'
 
@@ -165,6 +166,9 @@ function SellForm({
 
   const format = prices[selected]
   const isGroup = format?.label.toLowerCase().includes('груповий') ?? false
+  // Абонемент рахується заняттями: кількість учасників у ньому завжди 1,
+  // показувати «1 — задано форматом» було б дивно
+  const lessonsLabel = format ? subscriptionLessonsLabel(format.label) : null
   const unitPrice = format ? (format.priceWeekend ?? format.priceWeekday) : 0
   const people = isGroup ? groupCount : (format?.peopleCount ?? 1)
   const amount = isGroup ? unitPrice * groupCount : unitPrice
@@ -245,7 +249,7 @@ function SellForm({
               </select>
             </div>
             <div className={ui.field}>
-              <label className={ui.label}>Кількість учасників</label>
+              <label className={ui.label}>{lessonsLabel ? 'Занять' : 'Кількість учасників'}</label>
               {isGroup ? (
                 <div className={ui.stepper}>
                   <button className={ui.stepBtn} disabled={groupCount <= 1} onClick={() => setGroupCount((n) => Math.max(1, n - 1))}>−</button>
@@ -253,7 +257,9 @@ function SellForm({
                   <button className={ui.stepBtn} onClick={() => setGroupCount((n) => n + 1)}>+</button>
                 </div>
               ) : (
-                <span className={ui.sub}>{people} — задано форматом</span>
+                <span className={ui.sub}>
+                  {lessonsLabel ? `${lessonsLabel} — абонемент на одну особу` : `${people} — задано форматом`}
+                </span>
               )}
             </div>
 

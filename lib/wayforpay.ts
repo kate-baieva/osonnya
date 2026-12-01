@@ -115,12 +115,15 @@ export interface PendingOrderData {
   studio: string // studio id: 'sumy' | 'if'
   cert?: string  // certificateCode (cert+payment)
   cri?: number   // certRowIndex (cert+payment)
-  // tp: 'cp' = сертифікат, 'cpg' = сертифікат на груповий МК, 'individual' = індивід. МК
-  tp?: 'individual' | 'cert-purchase' | 'cp' | 'cpg'
+  // tp: 'cp' = сертифікат, 'cpg' = сертифікат на груповий МК,
+  //     'cps' = сертифікат на абонемент, 'individual' = індивід. МК
+  tp?: 'individual' | 'cert-purchase' | 'cp' | 'cpg' | 'cps'
   amt?: number   // totalPrice
   cc?: string    // certCode для cert-purchase
   ct?: 'p' | 'd' // certType: 'p'=paper, 'd'=digital (тільки cert-purchase)
+  ls?: number    // кількість занять — лише для 'cps'
   // mkLabel НЕ зберігаємо — занадто довге, реконструюємо з peopleCount
+  // (абонемент — з `ls`: з кількості людей його не вгадати, вона завжди 1)
 }
 
 // Обрізає рядок до maxBytes байт (не символів), щоб коректно працювати з кирилицею

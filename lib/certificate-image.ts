@@ -1,5 +1,6 @@
 import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas'
 import path from 'path'
+import { subscriptionLessonsLabel } from './mk-subscription'
 
 const W = 1290
 const H = 966
@@ -30,6 +31,9 @@ export interface CertImageData {
   certCode: string
   peopleCount: number
   isGroup: boolean
+  /** Назва формату з аркуша «Prices» — потрібна тільки абонементу:
+   *  там на картинці замість кількості людей стоїть кількість занять */
+  mkLabel?: string
   expiresAt: Date
   instagram: string // '@osonnya.ceramics' або '@osonnya.ceramics.if'
 }
@@ -76,11 +80,18 @@ export async function renderCertificateImage(data: CertImageData): Promise<Buffe
   ctx.font = '38px "MontAltLight"'
   ctx.fillText(`сертифікат №${data.certCode}`, 57, 432)
 
-  // Опис МК
-  const mkType = data.isGroup ? 'Груповий' : data.peopleCount === 2 ? 'Парний' : 'Індивідуальний'
+  // Опис МК. Абонемент — єдиний формат, який рахується не людьми,
+  // а заняттями, тож у нього обидва рядки свої.
+  const lessons = data.mkLabel ? subscriptionLessonsLabel(data.mkLabel) : null
   ctx.font = '27px "MontAltReg"'
-  ctx.fillText(`На ${mkType} майстер-клас з ліплення з глини`, 55, 528)
-  ctx.fillText(`${data.peopleCount} ${pluralPeople(data.peopleCount)}`, 55, 570)
+  if (lessons) {
+    ctx.fillText('На абонемент у студії кераміки', 55, 528)
+    ctx.fillText(lessons, 55, 570)
+  } else {
+    const mkType = data.isGroup ? 'Груповий' : data.peopleCount === 2 ? 'Парний' : 'Індивідуальний'
+    ctx.fillText(`На ${mkType} майстер-клас з ліплення з глини`, 55, 528)
+    ctx.fillText(`${data.peopleCount} ${pluralPeople(data.peopleCount)}`, 55, 570)
+  }
 
   // Термін дії
   const d = data.expiresAt
